@@ -14,3 +14,31 @@
 NOT_RUN: rustc/Kani/CBMC; `smallsort-session review check`; три прогона со сдвигом часов; `pins`/`sources` `run.py`; сквозной прогон relay.
 
 Решение координатора: GO, [REV2-GEN-STABLE-N32-CLOSURE-GO.md](REV2-GEN-STABLE-N32-CLOSURE-GO.md). Слот Wide запускается как замер: ожидаем OPEN, его разбивка по пределам нужна для выбора следующего контроля Wide N32. П. 1–3 — правка текста handoff после прогона, на tree не влияют; п. 4 — в следующей правке модуля.
+
+## R2 · FIX1 (handoff d6546888ea)
+
+Прогон R1 `46157866926/1` остановился до первого корня: SETUP_ERROR на OVERLAY_DISCOVERY. Cfg-off `kani list` шёл 1 484 с, cfg-on убит дедлайном prepare после 1 319 с. Прогон засчитан как 0.
+
+Тот же `smallsort-reviewer`, 2026-11-28. **GO**, блокеров и should-fix нет. Пины пересчитаны:
+- Std FIX1 `87cc0db517d545dc4ee101b01bdb1ee13a7381a8` / tree `63891a4fbe`, parent `650d8aa728`.
+- Control FIX1 `b0dee57b9659994c1f95886038c9df5a9b233895` / tree `32f74afacf4458adfa0fe143fe6d5204d0bddcbc`, parent `33a2aa9bfe`.
+- Review-trigger `bee68e6fabb47ea8149caa97b869d6802a5cdb6b`, тот же tree, sole parent `467af9cb8d`.
+- CI-REQUEST `98d519eb…`, roster `e09400ca…` (без изменений), bindings `80de5fff…`, relay `c8b4c070…` (без изменений).
+- Bundle `fd943eec…`: 101 199 байт, один HEAD `87cc0db517`, prerequisite `dab03cf510`, 39 коммитов, `650d8aa728` предпоследний; `git bundle verify` проходит.
+
+Гигиена трёх коммитов в порядке.
+
+- **Часы.** В request: setup 4 200, job 7 200, план 6 075, последние старты 4 260/4 465/4 670. `run.clocks()` выводит из них все границы и проверяет их при запуске. Шкала: prepare 70:00, identity 71:00, окна до 81:15, аттестация 83:15, finish/upload-gate 88:10, upload 95:15, резерв 101:15, job 120 мин. В workflow job `timeout-minutes` 120 и prepare 72 мин; measure 16 мин (`MEASURE_SECONDS` 800), finish 6 и upload 7 мин без изменений. Худший случай по внешним timeout около 102 мин. Первый list в R1 стартовал примерно на 427 с. Два list по 1 600 с заканчиваются около 3 627 с, запас 573 с. До дедлайна каждый list может идти около 1 880 с, это на 27 % больше самого медленного замера (1 484 с).
+- **Неизменность.** Лимиты на корень прежние: 120 с VT, 180 с cold, 4 GiB, резерв 2 GiB. В `LIMITS` изменились только job, план и setup. Relay только на `GEN-N32-WIDE-WITNESS-CORRUPT`. `report.py` и `results.py` вне diff; в `run.py` изменилась только цепочка bundle.
+- **Отказ от параллельных list обоснован.** Пик одного list 5,51–5,81 GiB; на раннере около 14,3 GiB доступно. Два list с резервом 2 GiB заняли бы 13,0–13,6 GiB. Общий target dir не помогает из-за разных RUSTFLAGS. Без cfg-off list пропала бы проверка 193 исторических записей.
+- **Правки R1 п. 1–4 внесены.**
+- **Std diff — одна строка `:2718`.** Номера строк не сдвинулись, blob `smallsort.rs` `0b77c3dbb3`, фикстура равна модулю от `:2594`.
+- **Новый gate `check_n32_closure_fix1_layout` (`request.py:944`) корректен.** Он отвергает пустой diff, правку `Cargo.toml`, правку обоих файлов, новый файл и смену типа. Отвергается и мутация без комментария.
+- **Diff Control.** Изменены workflow (два timeout), CI-REQUEST, фикстура, `request.py`, `run.py` (цепочка), bundle и `test_run.py`.
+- **Suite.** 189/189 за 85,2 с.
+
+Nit, необязательный: довод против параллельных list не упоминает cap `setup_kib` 10 GiB на list. Два list в одной группе (около 11 GiB) упёрлись бы в него сами по себе.
+
+NOT_RUN: rustc, Kani, CBMC; `review check`; прогоны со сдвигом часов; `pins` и `sources`; сырые логи CI.
+
+Решение координатора: GO на FIX1 — см. [REV2-GEN-STABLE-N32-CLOSURE-GO.md](REV2-GEN-STABLE-N32-CLOSURE-GO.md), раздел FIX1.
