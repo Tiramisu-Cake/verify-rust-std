@@ -10,11 +10,11 @@
 | N12–N15 | 4 открыты | N12 и N14 утверждены. N13 и N15 открыты. | S4/fill/merge для открытых строк и контроли. Утверждённый Wide N14 сохраняет оговорку relay. |
 | N16 | Утверждён, внешний D32 | Утверждён с relay в контроле | — |
 | N17–N22 | 6 утверждены | 6 утверждены | — |
-| N23–N26 | 4 ждут результата C | 4 ждут результата C | Сверка `46219279472`, заполнение восьми строк, независимое ревью и утверждение. |
-| N27–N28 | 2 ждут D | 2 ждут D | GO на D после C. Затем сверка четырёх контролей и утверждение. |
+| N23–N26 | 4 утверждены | 4 утверждены | — |
+| N27–N28 | 2 утверждены | 2 утверждены | — |
 | N29–N32 | 4 утверждены | 4 утверждены. Контроль N32 с relay. | — |
 
-Сейчас утверждены **24 из 66**. Остальные 42 — это 12 строк C/D и 30 коротких. После успешных C/D и утверждения строк stable будет покрывать N16–N32, Wide — N12, N14 и N16–N32. Тогда останутся stable N0–N15 (16 строк) и Wide N0–N11, N13, N15 (14 строк). [A](REV2-GEN-STABLE-N17-N30-FIRST-ADMISSION.md) · [B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [C](REV2-GEN-STABLE-N23-N26-ADMISSION.md) · [GO D](REV2-GEN-STABLE-N27-N28-GO.md) · [Wide N12/N14](REV2-GEN-STABLE-WIDE-N12-N14-ADMISSION.md) · [N16](REV2-GEN-STABLE-N16-ADMISSION.md) · [N32](REV2-GEN-STABLE-N32-ADMISSION.md)
+Утверждены **36 из 66**. Stable `u64` и general Wide покрывают N16–N32, Wide также N12 и N14. Открыты **30 строк** — stable `u64` N0–N15 (16 строк) и Wide N0–N11, N13, N15 (14 строк). [A](REV2-GEN-STABLE-N17-N30-FIRST-ADMISSION.md) · [B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [C](REV2-GEN-STABLE-N23-N26-ADMISSION.md) · [D](REV2-GEN-STABLE-N27-N28-ADMISSION.md) · [Wide N12/N14](REV2-GEN-STABLE-WIDE-N12-N14-ADMISSION.md) · [N16](REV2-GEN-STABLE-N16-ADMISSION.md) · [N32](REV2-GEN-STABLE-N32-ADMISSION.md)
 
 ## Короткие ветки N0–N15
 
