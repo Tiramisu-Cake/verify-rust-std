@@ -1,0 +1,34 @@
++ PS4='+ $(date +%s.%N) '
++ 1795949030.036564791 export PYTHONDONTWRITEBYTECODE=1
++ 1795949030.038734452 PYTHONDONTWRITEBYTECODE=1
++ 1795949030.041088916 python3 run.py pins
+++ 1795949031.008295113 mktemp -d /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.XXXXXX
++ 1795949031.012701908 groups=/tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949031.014954633 for scale in native 1 5 60
++ 1795949031.017333029 printf 'Self-test with monotonic scale %s\n' native
++ 1795949031.020572860 for group in 1 2
++ 1795949031.024034520 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 native /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949093.060732305 for group in 1 2
++ 1795949093.063379966 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 native /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949165.427398730 timeout --kill-after=5s 150s python3 selftest_groups.py union native /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949165.544071080 for scale in native 1 5 60
++ 1795949165.546455532 printf 'Self-test with monotonic scale %s\n' 1
++ 1795949165.549173382 for group in 1 2
++ 1795949165.551436467 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 1 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949228.137352448 for group in 1 2
++ 1795949228.139832845 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 1 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949302.624811835 timeout --kill-after=5s 150s python3 selftest_groups.py union 1 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949302.772786917 for scale in native 1 5 60
++ 1795949302.775943659 printf 'Self-test with monotonic scale %s\n' 5
++ 1795949302.779459425 for group in 1 2
++ 1795949302.782525006 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 5 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949369.892195280 for group in 1 2
++ 1795949369.894854368 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 5 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949442.576851376 timeout --kill-after=5s 150s python3 selftest_groups.py union 5 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949442.718106546 for scale in native 1 5 60
++ 1795949442.720884292 printf 'Self-test with monotonic scale %s\n' 60
++ 1795949442.723632565 for group in 1 2
++ 1795949442.726160782 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 60 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949503.495071437 for group in 1 2
++ 1795949503.497933099 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 60 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
++ 1795949576.687216979 timeout --kill-after=5s 150s python3 selftest_groups.py union 60 /tmp/claude-0/-root/6112c297-b024-41a5-b647-7559e35c8071/scratchpad/measure/trig4/ws.ZNzf/tmp/ch8-selftest-groups.esLK9c
