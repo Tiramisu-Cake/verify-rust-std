@@ -1,0 +1,64 @@
+== base1: step_rc=124 step_seconds=150.77
+  start_loadavg=1.65 1.92 1.39 1/427 579714 end_loadavg=3.06 2.48 1.69 1/441 584027
+  load1 samples min/median/max = 1.55/2.75/3.69 (n=30)
+  pins wall = 0.69s
+  normal   wall= 150.07s inproc=None ran=None ids=193 non_ok=[] verdict=NO_FOOTER (killed)
+  start1   NOT_RUN (step stopped earlier)
+  start5   NOT_RUN (step stopped earlier)
+  start60  NOT_RUN (step stopped earlier)
+== baseprof1: step_rc=0 step_seconds=550.6
+  start_loadavg=2.89 2.51 1.74 1/448 585682 end_loadavg=2.03 2.45 2.10 1/368 600132
+  load1 samples min/median/max = 1.95/2.72/3.29 (n=110)
+  pins wall = 0.89s
+  normal   wall= 143.39s inproc=141.803 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall= 136.59s inproc=135.109 ran=237 ids=237 non_ok=[] verdict=OK
+  start5   wall= 136.89s inproc=135.521 ran=237 ids=237 non_ok=[] verdict=OK
+  start60  wall= 132.83s inproc=131.183 ran=237 ids=237 non_ok=[] verdict=OK
+== cand1: step_rc=0 step_seconds=449.01
+  start_loadavg=1.88 1.76 1.85 1/378 626094 end_loadavg=3.48 2.52 2.13 3/379 638834
+  load1 samples min/median/max = 1.81/2.24/3.64 (n=90)
+  pins wall = 1.04s
+  normal   wall= 116.57s inproc=115.069 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall= 107.24s inproc=105.727 ran=237 ids=237 non_ok=[] verdict=OK
+  start5   wall= 107.44s inproc=105.671 ran=237 ids=237 non_ok=[] verdict=OK
+  start60  wall= 116.72s inproc=115.039 ran=237 ids=237 non_ok=[] verdict=OK
+== base2: step_rc=124 step_seconds=287.02
+  start_loadavg=3.44 2.52 2.13 5/374 639026 end_loadavg=3.55 2.97 2.40 1/419 648524
+  load1 samples min/median/max = 2.17/3.09/4.57 (n=58)
+  pins wall = 1.01s
+  normal   wall= 135.95s inproc=134.601 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall= 150.05s inproc=None ran=None ids=196 non_ok=[] verdict=NO_FOOTER (killed)
+  start5   NOT_RUN (step stopped earlier)
+  start60  NOT_RUN (step stopped earlier)
+== cand2: step_rc=0 step_seconds=478.0
+  start_loadavg=3.42 2.95 2.40 1/413 648630 end_loadavg=2.75 3.27 2.83 1/380 663380
+  load1 samples min/median/max = 2.34/3.42/6.72 (n=96)
+  pins wall = 0.97s
+  normal   wall= 127.34s inproc=125.198 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall= 125.80s inproc=124.213 ran=237 ids=237 non_ok=[] verdict=OK
+  start5   wall= 115.89s inproc=113.623 ran=237 ids=237 non_ok=[] verdict=OK
+  start60  wall= 108.00s inproc=106.351 ran=237 ids=237 non_ok=[] verdict=OK
+== candprof1: step_rc=0 step_seconds=392.76
+  start_loadavg=2.61 3.23 2.82 1/379 663501 end_loadavg=1.28 1.97 2.37 1/383 674026
+  load1 samples min/median/max = 1.22/1.66/2.61 (n=79)
+  pins wall = 0.75s
+  normal   wall= 100.08s inproc=98.485 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall=  97.99s inproc=96.546 ran=237 ids=237 non_ok=[] verdict=OK
+  start5   wall=  97.86s inproc=95.914 ran=237 ids=237 non_ok=[] verdict=OK
+  start60  wall=  96.08s inproc=94.604 ran=237 ids=237 non_ok=[] verdict=OK
+== base3: step_rc=0 step_seconds=501.5
+  start_loadavg=1.00 1.64 2.21 3/395 676837 end_loadavg=1.60 1.74 2.02 1/367 689908
+  load1 samples min/median/max = 1.0/1.72/2.28 (n=101)
+  pins wall = 1.10s
+  normal   wall= 124.88s inproc=123.488 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall= 124.18s inproc=122.93 ran=237 ids=237 non_ok=[] verdict=OK
+  start5   wall= 123.89s inproc=122.595 ran=237 ids=237 non_ok=[] verdict=OK
+  start60  wall= 127.44s inproc=126.146 ran=237 ids=237 non_ok=[] verdict=OK
+== cand3: step_rc=0 step_seconds=399.85
+  start_loadavg=1.60 1.74 2.02 2/369 690031 end_loadavg=1.60 1.56 1.82 1/359 700600
+  load1 samples min/median/max = 1.18/1.46/1.87 (n=80)
+  pins wall = 0.68s
+  normal   wall= 101.60s inproc=100.192 ran=237 ids=237 non_ok=[] verdict=OK
+  start1   wall=  99.16s inproc=97.638 ran=237 ids=237 non_ok=[] verdict=OK
+  start5   wall=  99.76s inproc=97.868 ran=237 ids=237 non_ok=[] verdict=OK
+  start60  wall=  98.64s inproc=97.132 ran=237 ids=237 non_ok=[] verdict=OK

@@ -1,0 +1,50 @@
+runs 4 [98.5, 96.5, 95.9, 94.6] [237, 237, 237, 237]
+test_results                 [42.7, 42.2, 41.5, 41.3]
+test_run                     [33.0, 31.8, 32.0, 31.8]
+test_relay                   [13.4, 12.7, 12.6, 12.4]
+test_supervisor              [8.4, 9.0, 8.6, 8.3]
+test_darwin_supervisor       [0.5, 0.5, 0.8, 0.5]
+test_telemetry               [0.3, 0.3, 0.4, 0.3]
+--- classes
+test_results.ResultProjectionTests                 [42.7, 42.2, 41.5, 41.3]
+test_run.ControlTests                              [33.0, 31.8, 32.0, 31.8]
+test_supervisor.SupervisorTests                    [8.4, 9.0, 8.6, 8.3]
+test_relay.RelayTransportTests                     [4.8, 4.7, 4.6, 4.6]
+test_relay.RelaySupervisionTests                   [3.5, 3.4, 3.3, 3.5]
+test_relay.RelayRunnerTests                        [2.7, 2.3, 2.1, 2.1]
+test_relay.RelayRequestTests                       [1.5, 1.4, 1.5, 1.4]
+test_relay.RelayJudgementTests                     [0.7, 0.6, 0.7, 0.6]
+test_darwin_supervisor.DarwinSupervisorTests       [0.5, 0.5, 0.8, 0.5]
+test_relay.RelayWriteTests                         [0.3, 0.3, 0.3, 0.3]
+test_telemetry.TelemetryTests                      [0.3, 0.3, 0.4, 0.3]
+--- top tests (avg)
+   9.82 test_results.ResultProjectionTests.test_u64_regular_stock_anchors_and_exit
+   7.01 test_run.ControlTests.test_pins_cli_rejects_changed_tree_with_matching_trailer_and_missing_pin
+   4.62 test_results.ResultProjectionTests.test_projection_has_hard_cap_and_marks_truncation
+   4.29 test_run.ControlTests.test_slow_projection_preserves_timeout_and_reap_checkpoint
+   3.62 test_relay.RelayTransportTests.test_direct_and_relay_deliver_identical_large_json_and_the_same_projection
+   2.97 test_results.ResultProjectionTests.test_n23_n26_controls_bind_selector_sole_failure_copy_type_and_the_sites_of_their_length
+   2.97 test_results.ResultProjectionTests.test_n17_n30_controls_bind_selector_sole_failure_copy_type_and_the_sites_of_their_length
+   2.91 test_results.ResultProjectionTests.test_n19_n22_controls_bind_selector_sole_failure_copy_type_and_the_sites_of_their_length
+   2.60 test_run.ControlTests.test_exact_discovery_mismatches
+   2.37 test_run.ControlTests.test_n23_n26_native_coordinates_and_copy_sites_bind_the_historical_roster
+   2.27 test_run.ControlTests.test_frozen_pin_limits_and_roster_mutations
+   2.18 test_relay.RelaySupervisionTests.test_complete_supervised_relay_is_judged_complete_only_with_its_evidence
+   1.95 test_results.ResultProjectionTests.test_u64_check_requires_scoped_write_set_typed_copy_and_stock_target
+   1.66 test_run.ControlTests.test_n19_n22_native_coordinates_and_copy_sites_bind_the_historical_roster
+   1.65 test_run.ControlTests.test_n27_n28_native_coordinates_and_copy_sites_bind_the_frozen_roster
+   1.50 test_supervisor.SupervisorTests.test_escaped_descendant_survives_its_thread_leader_until_signalled
+   1.46 test_results.ResultProjectionTests.test_n27_n28_controls_bind_selector_sole_failure_copy_type_and_the_sites_of_their_length
+   1.46 test_results.ResultProjectionTests.test_close_roots_require_typed_post_return_and_unwind_anchors
+   1.44 test_relay.RelayRequestTests.test_relay_source_stays_frozen_and_names_no_n27_n28_slot
+   1.39 test_relay.RelayRunnerTests.test_measure_slot_keeps_all_four_n27_n28_slots_on_the_stock_pipe_and_judges_a_relay_slot
+   1.30 test_run.ControlTests.test_n17_n30_native_coordinates_and_copy_sites_bind_the_historical_roster
+   1.28 test_results.ResultProjectionTests.test_merge_check_projections_bind_all_eight_specializations
+   1.26 test_relay.RelaySupervisionTests.test_group_stop_cancels_relay_reaps_cbmc_and_reads_the_spill_prefix
+   1.13 test_results.ResultProjectionTests.test_historical_consumer_projections_require_exact_post_copy_and_covers
+   1.01 test_supervisor.SupervisorTests.test_escaped_descendant_is_killed_by_its_owned_pid
+   1.00 test_supervisor.SupervisorTests.test_deadline_terminates_and_reaps_descendant_group
+   0.99 test_results.ResultProjectionTests.test_n32_closure_roots_bind_selector_sole_failure_copy_type_reached_sites_and_unwind
+   0.97 test_results.ResultProjectionTests.test_pilot_plain_and_check_roots_bind_exact_typed_copy_properties
+   0.94 test_supervisor.SupervisorTests.test_linux_live_pressure_requires_consecutive_samples_over_two_seconds
+   0.90 test_supervisor.SupervisorTests.test_linux_reserve_and_rss_stop_immediately

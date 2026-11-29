@@ -1,0 +1,9 @@
+trigger=651e32ae46ac49bd93ff469930403fc35dd7dd3a tree=cb8c60ed056e01db424807a225c73e6ddc03d7e0
+foreign_procs= 690027  100       00:00 ps -eo pid,pcpu,etime,args --sort=-pcpu; 690014 77.7       00:00 python deploy/container_healthcheck.py; 165973  5.0 29-10:54:31 /root/.local/bin/claude --resume 5ce1713f-0d75-4ce2-92ab-bcf1e5df;
+start_loadavg=1.60 1.74 2.02 2/369 690031
+2
+model name	: Intel Xeon Processor (Skylake, IBRS)
+Mem:            3915        2229        1334          11         653        1686
+end_loadavg=1.60 1.56 1.82 1/359 700600
+step_rc=0 step_seconds=399.85
+dirty_entries=0

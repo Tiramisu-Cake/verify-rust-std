@@ -1,0 +1,29 @@
+test_a_mutates_nested_roster (__main__.Mutating.test_a_mutates_nested_roster) ... FAIL
+test_b_sees_restored_request (__main__.Mutating.test_b_sees_restored_request) ... ok
+test_b_sees_restored_request (__main__.Mutating.test_b_sees_restored_request) ... ok
+test_b_sees_restored_request (__main__.RelayMutating.test_b_sees_restored_request) ... ok
+test_a_mutates_relay_block (__main__.RelayMutating.test_a_mutates_relay_block) ... FAIL
+test_b_sees_restored_request (__main__.RelayMutating.test_b_sees_restored_request) ... ok
+
+======================================================================
+FAIL: test_a_mutates_nested_roster (__main__.Mutating.test_a_mutates_nested_roster)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/root/kani-rev2-gen-stable-selftest-cost-w11/ch8-cal1/test_run.py", line 265, in assert_frozen_unchanged
+    self.fail("the test changed the shared frozen request in place")
+AssertionError: the test changed the shared frozen request in place
+
+======================================================================
+FAIL: test_a_mutates_relay_block (__main__.RelayMutating.test_a_mutates_relay_block)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/root/kani-rev2-gen-stable-selftest-cost-w11/ch8-cal1/test_relay.py", line 44, in assert_frozen_unchanged
+    test.fail("the test changed the shared frozen request in place")
+AssertionError: the test changed the shared frozen request in place
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.253s
+
+FAILED (failures=2)
+failures: [('__main__.Mutating.test_a_mutates_nested_roster', 'AssertionError: the test changed the shared frozen request in place'), ('__main__.RelayMutating.test_a_mutates_relay_block', 'AssertionError: the test changed the shared frozen request in place')]
+errors: 0
