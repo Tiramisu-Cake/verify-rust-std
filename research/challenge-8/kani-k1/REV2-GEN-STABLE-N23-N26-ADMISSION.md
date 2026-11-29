@@ -1,35 +1,35 @@
-# REV2 · заготовка допуска stable u64 и general Wide на N23–N26
+# REV2 · черновик допуска stable u64 и general Wide на N23–N26
 
-**Восемь строк OPEN до сверки результатов `46219279472/1`.** Во всех строках составное свидетельство, ожидаемый `FAILED/MATCHED`, exit 1. На каждой длине контроль `u64` различает только кратности, контроль Wide — только устойчивость. Каждый контроль относится к одному литеральному входу. Произвольные входы покрывает составной довод. Для утверждения каждой строки нужен её собственный нативный `MATCHED` результат. [GO C](REV2-GEN-STABLE-N23-N26-GO.md) · [Ревью C](REV2-GEN-STABLE-N23-N26-REVIEW.md) · [Утверждённый B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [Правило композиции](REV2-COMPOSITION-RULE.md)
+**Восемь строк готовы к независимому ревью допуска.** Во всех строках составное свидетельство, ожидаемый `FAILED/MATCHED`, exit 1. Run `46219279472/1` дал `GEN_STABLE_N23_N26_WITHIN_PROFILE`, 8/8 `MATCHED` на штатном pipe. На каждой длине контроль `u64` различает только кратности, контроль Wide — только устойчивость. Каждый контроль относится к одному литеральному входу. Произвольные входы покрывает составной довод. [Сводка C](/root/ch8-artifacts/run-46219279472/ch8-rev2-gen-stable-n23-n26-Linux-X64-46219279472-1/SUMMARY.md) · [Ревью C](REV2-GEN-STABLE-N23-N26-REVIEW.md) · [Утверждённый B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [Правило композиции](REV2-COMPOSITION-RULE.md)
 
-## Строки допуска и ожидаемые контроли
+## Строки допуска и нативные контроли
 
 Общий домен — эксклюзивный `S=v[1..N+1]` в живой инициализированной V(N+2) и отдельная изначально неинициализированная D48. Stable `u64` вызывает фактический `StableSmallSortTypeImpl::small_sort` с внешней D48 и числовым `<` над произвольными полными словами. Пост — неубывание и сохранение кратностей полных слов. General Wide вызывает фактический `UnstableSmallSortTypeImpl::small_sort` с внутренней D48. Тип Copy+Freeze, `repr(C)`, 24 байта, align 8, три произвольных поля `u64`. Сравнение только по полному ключу. Пост — неубывание по ключу, те же полные записи в тех же кратностях и исходный порядок равных ключей. Компараторы чистые и непаникующие. Посты относятся к нормальному возврату и сохраняют `v[0]` и `v[N+1]`.
 
-Суффиксы selectors `gen_n{N}_stable_u64_witness_literal_corrupt` и `gen_n{N}_wide_witness_literal_corrupt` продолжают префикс `slice::sort::shared::smallsort::verify::rev2_gen_stable_n16_pilot::n23_n26::`. Все восемь записей request — plain Proof с пустыми Check target и Replace. Метки и координаты в `rev2_gen_stable_n16_pilot.rs` сверены с request. Фактические ID, исходы и замеры вносятся по receipts и проекциям.
+Суффиксы selectors `gen_n{N}_stable_u64_witness_literal_corrupt` и `gen_n{N}_wide_witness_literal_corrupt` продолжают префикс `slice::sort::shared::smallsort::verify::rev2_gen_stable_n16_pilot::n23_n26::`. Все восемь plain Proof с пустыми Check target и Replace дали exit 1 и ровно один `assertion` failure. Метки и координаты в `rev2_gen_stable_n16_pilot.rs` совпали с request. ID отказа состоит из exact selector и суффикса в таблице.
 
-| Строка | Половины | Ожидаемая метка и координата | Фактический ID, вердикт, VT / cold / RSS группы, covers |
+| Строка | Половины | Единственная метка, координата и суффикс ID | VT / cold, с · RSS группы, KiB · covers |
 | --- | --- | --- | --- |
-| Stable `u64` N23 | 11+12 | `GEN_N23_STABLE_U64_MULTIPLICITY` на `:5909:9` | OPEN |
-| General Wide N23 | 11+12 | `GEN_N23_WIDE_STABLE_EQUAL_KEYS` на `:5859:9` | OPEN |
-| Stable `u64` N24 | 12+12 | `GEN_N24_STABLE_U64_MULTIPLICITY` на `:5719:9` | OPEN |
-| General Wide N24 | 12+12 | `GEN_N24_WIDE_STABLE_EQUAL_KEYS` на `:5668:9` | OPEN |
-| Stable `u64` N25 | 12+13 | `GEN_N25_STABLE_U64_MULTIPLICITY` на `:5525:9` | OPEN |
-| General Wide N25 | 12+13 | `GEN_N25_WIDE_STABLE_EQUAL_KEYS` на `:5473:9` | OPEN |
-| Stable `u64` N26 | 13+13 | `GEN_N26_STABLE_U64_MULTIPLICITY` на `:5327:9` | OPEN |
-| General Wide N26 | 13+13 | `GEN_N26_WIDE_STABLE_EQUAL_KEYS` на `:5275:9` | OPEN |
+| Stable `u64` N23 | 11+12 | `GEN_N23_STABLE_U64_MULTIPLICITY`, `.assertion.18` на `:5909:9` | 17,517 / 49,234 · 2 319 332 · 2/2 |
+| General Wide N23 | 11+12 | `GEN_N23_WIDE_STABLE_EQUAL_KEYS`, `.assertion.25` на `:5859:9` | 17,399 / 49,531 · 2 769 060 · 3/3 |
+| Stable `u64` N24 | 12+12 | `GEN_N24_STABLE_U64_MULTIPLICITY`, `.assertion.18` на `:5719:9` | 18,888 / 51,035 · 2 320 504 · 2/2 |
+| General Wide N24 | 12+12 | `GEN_N24_WIDE_STABLE_EQUAL_KEYS`, `.assertion.25` на `:5668:9` | 19,584 / 52,235 · 2 402 868 · 3/3 |
+| Stable `u64` N25 | 12+13 | `GEN_N25_STABLE_U64_MULTIPLICITY`, `.assertion.18` на `:5525:9` | 19,350 / 51,332 · 2 334 220 · 2/2 |
+| General Wide N25 | 12+13 | `GEN_N25_WIDE_STABLE_EQUAL_KEYS`, `.assertion.25` на `:5473:9` | 19,288 / 51,336 · 2 767 620 · 3/3 |
+| Stable `u64` N26 | 13+13 | `GEN_N26_STABLE_U64_MULTIPLICITY`, `.assertion.18` на `:5327:9` | 20,170 / 52,541 · 2 569 092 · 2/2 |
+| General Wide N26 | 13+13 | `GEN_N26_WIDE_STABLE_EQUAL_KEYS`, `.assertion.25` на `:5275:9` | 21,303 / 54,635 · 2 657 776 · 3/3 |
+
+Каждая строка — `FAILED/MATCHED`. Regular и stock совпали по единственному ID отказа, метке, файлу и строке. Regular также подтвердил колонку и функцию. Пять проверок `BEFORE` и все остальные обязательные посты имеют `SUCCESS`, как и шесть typed-copy свойств соответствующей мономорфизации. Unwinding включён, отдельных свойств `unwind` в этих проекциях нет. Достигнуты covers компаратора и фактического возврата, у Wide также cross-half tie.
 
 У stable порча после фактического возврата переворачивает последний ноль в `v[8]=S[7]`. Порядок и frame сохраняются, различаются только кратности. У Wide обмен полных `v[2]` и `v[3]` с ключом 0 и метками 3 и `m+1` из разных половин сохраняет ключевой порядок, кратности и frame. Различается только устойчивость. На этих литералах fill проходит только через ранний возврат на `smallsort.rs:706–708`. Цикл сдвига с копией на `:722` не исполняется, его покрывают только нативные корни fill N16/N32. По потоку управления нечётная копия `smallsort.rs:1034:13` входит в маршруты N23/N25, у N24/N26 ветка пропускается. Групповые typed-copy на `ptr/mod.rs:587:14` подтверждают обязательства мономорфизации. Исполнение исходного места копии выводится отдельно. [Литералы и привязка C](REV2-GEN-STABLE-N23-N26-HANDOFF.md)
 
 ## Профиль и сверка результата
 
-Ожидаемый профиль — Ubuntu X64, stock Kani `9834c96ce90ff57d8495416530b080dc3d52ce25`, CBMC 6.11.0/CaDiCaL 3.0.0, OB12, unwind36, jobs=1, `--no-assert-contracts`. Safety, overflow, unwinding, undefined-function и assertion-reach ON, uninit/validity OFF. Пределы 120 с VT / 180 с cold / 4 GiB группы, резерв ОС 2 GiB. Все восемь `STOCK_PIPE`. RSS по выборкам с оговоркой Linux TID. `proof_credit=NONE`. pr752 и upstream CI на эти строки не опираются.
+Ubuntu X64, stock Kani `9834c96ce90ff57d8495416530b080dc3d52ce25`, CBMC 6.11.0/CaDiCaL 3.0.0, OB12, unwind36, jobs=1, `--no-assert-contracts`. Safety, overflow, unwinding, undefined-function и assertion-reach ON, uninit/validity OFF. Пределы 120 с VT / 180 с cold / 4 GiB группы, резерв ОС 2 GiB. Все восемь `STOCK_PIPE`. Максимум VT и cold у Wide N26 — 21,303 и 54,635 с. Максимум группового RSS у Wide N23 — 2 769 060 KiB (2,64 GiB). RSS по выборкам с оговоркой Linux TID. Setup READY через 2 750,688 с от начала job, аттестация `COMPLETE`. `proof_credit=NONE`. pr752 и upstream CI на эти строки не опираются.
 
-При поступлении артефакта проверить исходы и привязку по каждой строке. [Пины и request](REV2-GEN-STABLE-N23-N26-HANDOFF.md) · [GO C](REV2-GEN-STABLE-N23-N26-GO.md)
+Сверены размер и SHA-256 всех 32 членов индекса, хэши request/roster/bindings/bundle, exact selectors и пины. У всех восьми полные своевременные receipts и проекции, подтверждены sampler и reap. Run `46219279472/1`, trigger `de3c9348f7d233d557fffdc52219f0cef8ef55e3`, tree `c78adc1f2b31ad999694b2663e216530255b6763`, sole parent `467af9cb8dba0e3be78a8d7d07672a1943c4806b`. Std `49d889f8837f895b5b7e1ed2ad15578ce9ea9e5a` / tree `d6505775228695196f710f4b0bdd51250e1b3a65`. [Индекс C](/root/ch8-artifacts/run-46219279472/ch8-rev2-gen-stable-n23-n26-Linux-X64-46219279472-1/index.json) · [Пины и request](REV2-GEN-STABLE-N23-N26-HANDOFF.md) · [GO C](REV2-GEN-STABLE-N23-N26-GO.md)
 
-- Run `46219279472/1`, trigger `de3c9348f7`, tree `c78adc1f2b31ad999694b2663e216530255b6763`, sole parent `467af9cb8dba0e3be78a8d7d07672a1943c4806b`. Std `49d889f8837f895b5b7e1ed2ad15578ce9ea9e5a` / tree `d6505775228695196f710f4b0bdd51250e1b3a65`. Сверить размер и SHA-256 членов индекса, request/roster/bindings/bundle, tool pin и аттестацию `COMPLETE`.
-- Сверить exact selector, plain режим, stock pipe и флаги, полные своевременные receipts и проекции, sampler и reap. В regular и stock нужен один `assertion` failure с ожидаемой меткой и исходной привязкой, exit 1. Пять `BEFORE` и остальные обязательные посты, шесть typed-copy нужного типа и выведенные unwind имеют `SUCCESS`. Covers 2/2 у stable, 3/3 у Wide, включая фактический возврат и у Wide cross-half tie. Зафиксировать фактический ID, `FAILED/MATCHED` или причину `OPEN`, VT/cold/RSS группы и covers.
-- Внести READY setup и максимумы контролей C отдельно от нативных исходов. По §2 сверить cfg B→C (39→40, только `kani_smallsort_rev2_gen_stable_n23_n26`), неизменность существенных blobs и мономорфизаций и префикс прежних корней. Пины исторических опор и принятый перенос приведены ниже.
+Сверка по §2 подтверждает дельту cfg B→C (39→40) в каждом receipt. Добавлен только `kani_smallsort_rev2_gen_stable_n23_n26`, которого нет в `smallsort.rs`. Существенные blobs `smallsort.rs`, `ptr/mod.rs` и `rev2_u64_n13.rs` совпадают с B. Старый модуль harness — побайтный префикс нового. Это сохраняет привязку исходных опор и мономорфизаций к Std C. [Правило композиции](REV2-COMPOSITION-RULE.md) · [Ревью исходной привязки](REV2-GEN-STABLE-N23-N26-REVIEW.md)
 
 ## Нативные опоры составного свидетельства
 
