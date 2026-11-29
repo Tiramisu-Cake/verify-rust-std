@@ -1,0 +1,12 @@
++ PS4='+ $(date +%s.%N) '
++ 1795954303.153706367 export PYTHONDONTWRITEBYTECODE=1
++ 1795954303.157936416 PYTHONDONTWRITEBYTECODE=1
++ 1795954303.160773204 python3 run.py pins
+++ 1795954303.871900336 mktemp -d /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig2/ws.u3kU/tmp/ch8-selftest-groups.XXXXXX
++ 1795954303.878803882 groups=/root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig2/ws.u3kU/tmp/ch8-selftest-groups.tQqGSw
++ 1795954303.881542323 for scale in native 1 5 60
++ 1795954303.885411421 printf 'Self-test with monotonic scale %s\n' native
++ 1795954303.889302826 for group in 1 2
++ 1795954303.893373830 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig2/ws.u3kU/tmp/ch8-selftest-groups.tQqGSw
++ 1795954380.012826143 for group in 1 2
++ 1795954380.017858844 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig2/ws.u3kU/tmp/ch8-selftest-groups.tQqGSw

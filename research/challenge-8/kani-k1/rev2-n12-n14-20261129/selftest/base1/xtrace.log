@@ -1,0 +1,34 @@
++ PS4='+ $(date +%s.%N) '
++ 1795952412.652408151 export PYTHONDONTWRITEBYTECODE=1
++ 1795952412.654681551 PYTHONDONTWRITEBYTECODE=1
++ 1795952412.657229131 python3 run.py pins
+++ 1795952413.512294750 mktemp -d /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.XXXXXX
++ 1795952413.517504010 groups=/root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952413.520040856 for scale in native 1 5 60
++ 1795952413.522513576 printf 'Self-test with monotonic scale %s\n' native
++ 1795952413.525115187 for group in 1 2
++ 1795952413.527605160 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952495.830003067 for group in 1 2
++ 1795952495.834392509 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952573.962426776 timeout --kill-after=5s 150s python3 selftest_groups.py union native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952574.132394888 for scale in native 1 5 60
++ 1795952574.137928309 printf 'Self-test with monotonic scale %s\n' 1
++ 1795952574.141792543 for group in 1 2
++ 1795952574.145037195 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952642.740418331 for group in 1 2
++ 1795952642.743622096 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952720.238698048 timeout --kill-after=5s 150s python3 selftest_groups.py union 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952720.360730047 for scale in native 1 5 60
++ 1795952720.364856773 printf 'Self-test with monotonic scale %s\n' 5
++ 1795952720.368020711 for group in 1 2
++ 1795952720.370492905 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952784.254042970 for group in 1 2
++ 1795952784.258129632 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952864.505843155 timeout --kill-after=5s 150s python3 selftest_groups.py union 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952864.619678842 for scale in native 1 5 60
++ 1795952864.622174493 printf 'Self-test with monotonic scale %s\n' 60
++ 1795952864.624511258 for group in 1 2
++ 1795952864.626754074 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795952928.980261845 for group in 1 2
++ 1795952928.982872846 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT
++ 1795953004.026115311 timeout --kill-after=5s 150s python3 selftest_groups.py union 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base1/ws.ximK/tmp/ch8-selftest-groups.RlfxpT

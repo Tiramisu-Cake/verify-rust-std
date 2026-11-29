@@ -1,0 +1,34 @@
++ PS4='+ $(date +%s.%N) '
++ 1795955196.649260989 export PYTHONDONTWRITEBYTECODE=1
++ 1795955196.652571935 PYTHONDONTWRITEBYTECODE=1
++ 1795955196.654658606 python3 run.py pins
+++ 1795955197.701843169 mktemp -d /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.XXXXXX
++ 1795955197.705805277 groups=/root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955197.708114917 for scale in native 1 5 60
++ 1795955197.710591544 printf 'Self-test with monotonic scale %s\n' native
++ 1795955197.714999903 for group in 1 2
++ 1795955197.717771141 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955264.258213258 for group in 1 2
++ 1795955264.260741629 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955336.271654049 timeout --kill-after=5s 150s python3 selftest_groups.py union native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955336.389075989 for scale in native 1 5 60
++ 1795955336.391941228 printf 'Self-test with monotonic scale %s\n' 1
++ 1795955336.394355906 for group in 1 2
++ 1795955336.397546286 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955401.012134183 for group in 1 2
++ 1795955401.015864508 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955494.599123550 timeout --kill-after=5s 150s python3 selftest_groups.py union 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955494.759757737 for scale in native 1 5 60
++ 1795955494.762322221 printf 'Self-test with monotonic scale %s\n' 5
++ 1795955494.764740540 for group in 1 2
++ 1795955494.767712495 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955575.445692550 for group in 1 2
++ 1795955575.449096249 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955659.527369373 timeout --kill-after=5s 150s python3 selftest_groups.py union 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955659.646519108 for scale in native 1 5 60
++ 1795955659.649380495 printf 'Self-test with monotonic scale %s\n' 60
++ 1795955659.651870221 for group in 1 2
++ 1795955659.654321205 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955730.716631393 for group in 1 2
++ 1795955730.719141984 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw
++ 1795955815.040914156 timeout --kill-after=5s 150s python3 selftest_groups.py union 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig3/ws.c2NE/tmp/ch8-selftest-groups.H5eyaw

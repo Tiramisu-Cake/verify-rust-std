@@ -1,0 +1,34 @@
++ PS4='+ $(date +%s.%N) '
++ 1795953006.652505075 export PYTHONDONTWRITEBYTECODE=1
++ 1795953006.656357284 PYTHONDONTWRITEBYTECODE=1
++ 1795953006.658783858 python3 run.py pins
+++ 1795953007.355463720 mktemp -d /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.XXXXXX
++ 1795953007.359953989 groups=/root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953007.362237372 for scale in native 1 5 60
++ 1795953007.364694701 printf 'Self-test with monotonic scale %s\n' native
++ 1795953007.367137849 for group in 1 2
++ 1795953007.369517443 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953080.035453651 for group in 1 2
++ 1795953080.039497661 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953155.582629189 timeout --kill-after=5s 150s python3 selftest_groups.py union native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953155.728081216 for scale in native 1 5 60
++ 1795953155.731493015 printf 'Self-test with monotonic scale %s\n' 1
++ 1795953155.734556964 for group in 1 2
++ 1795953155.738071697 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953231.942560714 for group in 1 2
++ 1795953231.946397336 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953309.305037602 timeout --kill-after=5s 150s python3 selftest_groups.py union 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953309.474675107 for scale in native 1 5 60
++ 1795953309.477651146 printf 'Self-test with monotonic scale %s\n' 5
++ 1795953309.480467479 for group in 1 2
++ 1795953309.482834037 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953378.307033324 for group in 1 2
++ 1795953378.310625876 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953454.605192819 timeout --kill-after=5s 150s python3 selftest_groups.py union 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953454.723666322 for scale in native 1 5 60
++ 1795953454.726994162 printf 'Self-test with monotonic scale %s\n' 60
++ 1795953454.730242668 for group in 1 2
++ 1795953454.732792472 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953521.609405550 for group in 1 2
++ 1795953521.612052213 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg
++ 1795953598.824677875 timeout --kill-after=5s 150s python3 selftest_groups.py union 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/trig1/ws.8geq/tmp/ch8-selftest-groups.3ilIFg

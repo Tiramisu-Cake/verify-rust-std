@@ -1,0 +1,92 @@
+== base1 trigger=fc08c80b9fb7f3399545b0550919513ce9d9e0fc tree=2fb76257982f0bc1b5b8d55e500d67196bea5831
+run.py pins                 0.87
+run 1 native               82.31
+run 2 native               78.13
+union native                0.18
+run 1 1                    68.60
+run 2 1                    77.50
+union 1                     0.13
+run 1 5                    63.89
+run 2 5                    80.25
+union 5                     0.12
+run 1 60                   64.36
+run 2 60                   75.04
+union 60                    0.24
+worst_run=82.31 margin_to_150=67.69 step=591.61 margin_to_600=8.39 load1_median=2.32 load1_max=3.02
+step_rc=0 step_seconds=591.61
+== trig1 trigger=480f0710b0dba80a5bc89ca33d621daa91155502 tree=547d914ff46e6cfb4ae0b0b2a9a2a4e038395bc6
+run.py pins                 0.71
+run 1 native               72.67
+run 2 native               75.54
+union native                0.16
+run 1 1                    76.21
+run 2 1                    77.36
+union 1                     0.18
+run 1 5                    68.83
+run 2 5                    76.29
+union 5                     0.13
+run 1 60                   66.88
+run 2 60                   77.21
+union 60                    0.16
+worst_run=77.36 margin_to_150=72.64 step=592.33 margin_to_600=7.67 load1_median=1.95 load1_max=2.75
+step_rc=0 step_seconds=592.33
+== base2 trigger=fc08c80b9fb7f3399545b0550919513ce9d9e0fc tree=2fb76257982f0bc1b5b8d55e500d67196bea5831
+run.py pins                 0.62
+run 1 native               70.79
+run 2 native               79.41
+union native                0.13
+run 1 1                    67.67
+run 2 1                    78.02
+union 1                     0.24
+run 1 5                    68.98
+run 2 5                    80.61
+union 5                     0.15
+run 1 60                   69.19
+run 2 60                   78.09
+union 60                    0.15
+worst_run=80.61 margin_to_150=69.39 step=594.03 margin_to_600=5.97 load1_median=1.91 load1_max=2.71
+step_rc=0 step_seconds=594.03
+== trig2 trigger=508662901b065a7e627e86bd673f6671f68f103c tree=d31b55264325f5dfab68d1fd960db7762f62dbea
+run.py pins                 0.73
+run 1 native               76.12
+run 2 native               68.61
+worst_run=76.12 margin_to_150=73.88 step=145.47 margin_to_600=454.53 load1_median=2.30 load1_max=2.69
+step_rc=1 step_seconds=145.47
+== base3 trigger=fc08c80b9fb7f3399545b0550919513ce9d9e0fc tree=2fb76257982f0bc1b5b8d55e500d67196bea5831
+run.py pins                 1.23
+run 1 native               92.34
+run 2 native              104.92
+union native                0.14
+run 1 1                    74.52
+run 2 1                    76.86
+union 1                     0.13
+run 1 5                    62.48
+run 2 5                    73.58
+union 5                     0.15
+run 1 60                   61.28
+run 2 60                   77.10
+union 60                    0.16
+worst_run=104.92 margin_to_150=45.08 step=624.89 margin_to_600=-24.89 load1_median=1.95 load1_max=3.28
+step_rc=0 step_seconds=624.89
+== trig3 trigger=508662901b065a7e627e86bd673f6671f68f103c tree=d31b55264325f5dfab68d1fd960db7762f62dbea
+run.py pins                 1.06
+run 1 native               66.54
+run 2 native               72.01
+union native                0.13
+run 1 1                    64.62
+run 2 1                    93.58
+union 1                     0.17
+run 1 5                    80.68
+run 2 5                    84.08
+union 5                     0.13
+run 1 60                   71.06
+run 2 60                   84.32
+union 60                    0.16
+worst_run=93.58 margin_to_150=56.42 step=618.55 margin_to_600=-18.55 load1_median=2.29 load1_max=4.29
+step_rc=0 step_seconds=618.55
+== trig2 failure: spill disk has 24289280 bytes, 26214400 required
+spill disk has 24850432 bytes, 26214400 required
+spill disk has 25907200 bytes, 26214400 required
+spill disk has 26181632 bytes, 26214400 required
+spill disk has 26185728 bytes, 26214400 required
+spill disk has 5599232 bytes, 26214400 required

@@ -1,0 +1,34 @@
++ PS4='+ $(date +%s.%N) '
++ 1795954568.881342597 export PYTHONDONTWRITEBYTECODE=1
++ 1795954568.883847734 PYTHONDONTWRITEBYTECODE=1
++ 1795954568.888160211 python3 run.py pins
+++ 1795954570.098062218 mktemp -d /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.XXXXXX
++ 1795954570.105317152 groups=/root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954570.108685727 for scale in native 1 5 60
++ 1795954570.112038906 printf 'Self-test with monotonic scale %s\n' native
++ 1795954570.116207975 for group in 1 2
++ 1795954570.119773688 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954662.457197584 for group in 1 2
++ 1795954662.460812991 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954767.377955957 timeout --kill-after=5s 150s python3 selftest_groups.py union native /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954767.505428485 for scale in native 1 5 60
++ 1795954767.508182296 printf 'Self-test with monotonic scale %s\n' 1
++ 1795954767.510972410 for group in 1 2
++ 1795954767.513531090 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954842.035366232 for group in 1 2
++ 1795954842.038044363 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954918.900610935 timeout --kill-after=5s 150s python3 selftest_groups.py union 1 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954919.020342433 for scale in native 1 5 60
++ 1795954919.023358162 printf 'Self-test with monotonic scale %s\n' 5
++ 1795954919.026191449 for group in 1 2
++ 1795954919.028824695 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795954981.502551932 for group in 1 2
++ 1795954981.505154454 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795955055.088016086 timeout --kill-after=5s 150s python3 selftest_groups.py union 5 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795955055.227999755 for scale in native 1 5 60
++ 1795955055.230751327 printf 'Self-test with monotonic scale %s\n' 60
++ 1795955055.233116154 for group in 1 2
++ 1795955055.235440228 timeout --kill-after=5s 150s python3 selftest_groups.py run 1 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795955116.517828660 for group in 1 2
++ 1795955116.520418092 timeout --kill-after=5s 150s python3 selftest_groups.py run 2 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
++ 1795955193.618163747 timeout --kill-after=5s 150s python3 selftest_groups.py union 60 /root/verify-rust-std-kani3300-g0/research/challenge-8/kani-k1/rev2-n12-n14-20261129/selftest/base3/ws.aLkr/tmp/ch8-selftest-groups.6f9G2F
