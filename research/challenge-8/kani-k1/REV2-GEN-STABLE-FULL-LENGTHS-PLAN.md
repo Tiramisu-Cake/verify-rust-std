@@ -6,7 +6,8 @@
 
 | Длины | Stable `u64` | General Wide | Что требуется |
 | --- | --- | --- | --- |
-| N0–N11 | 12 открыты | 12 открыты | Короткие ветки и свои контроли. Wide N10 имеет исторический контроль, его можно привязать офлайн. |
+| N0–N1 | 2 утверждены | 2 утверждены | — |
+| N2–N11 | 10 открыты | 10 открыты | Короткие ветки и свои контроли. Wide N10 имеет исторический контроль, его можно привязать офлайн. |
 | N12–N15 | 4 открыты | N12 и N14 утверждены. N13 и N15 открыты. | S4/fill/merge для открытых строк и контроли. Утверждённый Wide N14 сохраняет оговорку relay. |
 | N16 | Утверждён, внешний D32 | Утверждён с relay в контроле | — |
 | N17–N22 | 6 утверждены | 6 утверждены | — |
@@ -14,7 +15,7 @@
 | N27–N28 | 2 утверждены | 2 утверждены | — |
 | N29–N32 | 4 утверждены | 4 утверждены. Контроль N32 с relay. | — |
 
-Утверждены **36 из 66**. Stable `u64` и general Wide покрывают N16–N32, Wide также N12 и N14. Открыты **30 строк** — stable `u64` N0–N15 (16 строк) и Wide N0–N11, N13, N15 (14 строк). [A](REV2-GEN-STABLE-N17-N30-FIRST-ADMISSION.md) · [B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [C](REV2-GEN-STABLE-N23-N26-ADMISSION.md) · [D](REV2-GEN-STABLE-N27-N28-ADMISSION.md) · [Wide N12/N14](REV2-GEN-STABLE-WIDE-N12-N14-ADMISSION.md) · [N16](REV2-GEN-STABLE-N16-ADMISSION.md) · [N32](REV2-GEN-STABLE-N32-ADMISSION.md)
+Утверждены **40 из 66**. Stable `u64` и general Wide покрывают N0/N1 и N16–N32, Wide также N12 и N14. Открыты **26 строк** — stable `u64` N2–N15 (14 строк) и Wide N2–N11, N13, N15 (12 строк). [N0/N1](REV2-GEN-STABLE-N0-N1-ADMISSION.md) · [A](REV2-GEN-STABLE-N17-N30-FIRST-ADMISSION.md) · [B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [C](REV2-GEN-STABLE-N23-N26-ADMISSION.md) · [D](REV2-GEN-STABLE-N27-N28-ADMISSION.md) · [Wide N12/N14](REV2-GEN-STABLE-WIDE-N12-N14-ADMISSION.md) · [N16](REV2-GEN-STABLE-N16-ADMISSION.md) · [N32](REV2-GEN-STABLE-N32-ADMISSION.md)
 
 ## Короткие ветки N0–N15
 
