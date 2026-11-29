@@ -8,7 +8,8 @@
 | --- | --- | --- | --- |
 | N0–N1 | 2 утверждены | 2 утверждены | — |
 | N2–N5 | 4 утверждены | 4 утверждены | — |
-| N6–N11 | 6 открыты | 6 открыты | Пакет 3 (N6–N8, S4 FULL `u64`, stable N10) запущен; пакет 4 — N9, N11, N13, N15. Wide N10 перепривязывается в пакете 3. |
+| N6–N8, N10 | 4 утверждены | 4 утверждены (Wide N10 — перепривязка) | — |
+| N9, N11 | 2 открыты | 2 открыты | Пакет 4 — N9, N11, N13, N15. |
 | N12–N15 | 4 открыты | N12 и N14 утверждены. N13 и N15 открыты. | S4/fill/merge для открытых строк и контроли. Утверждённый Wide N14 сохраняет оговорку relay. |
 | N16 | Утверждён, внешний D32 | Утверждён с relay в контроле | — |
 | N17–N22 | 6 утверждены | 6 утверждены | — |
@@ -16,7 +17,7 @@
 | N27–N28 | 2 утверждены | 2 утверждены | — |
 | N29–N32 | 4 утверждены | 4 утверждены. Контроль N32 с relay. | — |
 
-Утверждены **48 из 66**. Stable `u64` и general Wide покрывают N0–N5 и N16–N32, Wide также N12 и N14. Открыты **18 строк** — stable `u64` N6–N15 (10 строк) и Wide N6–N11, N13, N15 (8 строк). [N0/N1](REV2-GEN-STABLE-N0-N1-ADMISSION.md) · [N2–N5](REV2-GEN-STABLE-N2-N5-ADMISSION.md) · [A](REV2-GEN-STABLE-N17-N30-FIRST-ADMISSION.md) · [B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [C](REV2-GEN-STABLE-N23-N26-ADMISSION.md) · [D](REV2-GEN-STABLE-N27-N28-ADMISSION.md) · [Wide N12/N14](REV2-GEN-STABLE-WIDE-N12-N14-ADMISSION.md) · [N16](REV2-GEN-STABLE-N16-ADMISSION.md) · [N32](REV2-GEN-STABLE-N32-ADMISSION.md)
+Утверждены **56 из 66**. Stable `u64` и general Wide покрывают N0–N8, N10 и N16–N32, Wide также N12 и N14. Открыты **10 строк** — stable `u64` N9, N11–N15 (6 строк) и Wide N9, N11, N13, N15 (4 строки). [N0/N1](REV2-GEN-STABLE-N0-N1-ADMISSION.md) · [N2–N5](REV2-GEN-STABLE-N2-N5-ADMISSION.md) · [N6–N10](REV2-GEN-STABLE-N6-N10-ADMISSION.md) · [A](REV2-GEN-STABLE-N17-N30-FIRST-ADMISSION.md) · [B](REV2-GEN-STABLE-N19-N22-ADMISSION.md) · [C](REV2-GEN-STABLE-N23-N26-ADMISSION.md) · [D](REV2-GEN-STABLE-N27-N28-ADMISSION.md) · [Wide N12/N14](REV2-GEN-STABLE-WIDE-N12-N14-ADMISSION.md) · [N16](REV2-GEN-STABLE-N16-ADMISSION.md) · [N32](REV2-GEN-STABLE-N32-ADMISSION.md)
 
 ## Короткие ветки N0–N15
 
