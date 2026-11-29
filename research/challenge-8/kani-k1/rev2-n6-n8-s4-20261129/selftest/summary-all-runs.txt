@@ -1,0 +1,56 @@
+== base1 trigger=11ba80e55fcd4d6950bf9714659ba61bf4d9fe64 tree=d25d80f4678b6a66e6d20de904ffe51a1480572d
+run.py pins                 0.98
+run single native         150.09
+worst_run=150.09 margin_to_150=-0.09 step=151.07 margin_to_600=448.93 load1_median=2.90 load1_max=3.95
+== base2 trigger=11ba80e55fcd4d6950bf9714659ba61bf4d9fe64 tree=d25d80f4678b6a66e6d20de904ffe51a1480572d
+run.py pins                 0.81
+run single native         125.79
+run single 1              124.33
+run single 5              128.99
+run single 60             117.39
+worst_run=128.99 margin_to_150=21.01 step=497.32 margin_to_600=102.68 load1_median=1.56 load1_max=2.26
+== cand1 trigger=18cc0df2083fe853ec5fb607ddc0ad50abc2f890 tree=b51dc65a74260506966c3ef7fdb75cbfc76e0363
+run.py pins                 0.82
+run 1 native               72.08
+run 2 native               77.16
+union native                1.84
+run 1 1                    71.39
+run 2 1                    77.15
+union 1                     2.28
+run 1 5                    66.42
+run 2 5                    74.11
+union 5                     1.79
+run 1 60                   70.67
+run 2 60                   78.60
+union 60                    1.74
+worst_run=78.60 margin_to_150=71.40 step=596.03 margin_to_600=3.97 load1_median=2.52 load1_max=3.58
+== cand2 trigger=6523422233cbe0e5fb5508b1440a06102ba40d75 tree=1e78d2cc319a27909a79de9a095436efe79dd9f3
+run.py pins                 0.56
+run 1 native               64.72
+run 2 native               70.55
+union native                0.14
+run 1 1                    59.77
+run 2 1                    61.31
+union 1                     0.13
+run 1 5                    58.96
+run 2 5                    60.85
+union 5                     0.13
+run 1 60                   57.03
+run 2 60                   64.59
+union 60                    0.14
+worst_run=70.55 margin_to_150=79.45 step=498.88 margin_to_600=101.12 load1_median=1.61 load1_max=4.05
+== trig1 trigger=21f19b000d9ecb68fb380aaf805d706661256730 tree=c0b3aa7486d8096ed604bfede8546617379ba393
+run.py pins                 0.88
+run 1 native               69.16
+run 2 native               70.40
+union native                0.14
+run 1 1                    68.61
+run 2 1                    70.51
+union 1                     0.16
+run 1 5                    62.39
+run 2 5                    70.28
+union 5                     0.14
+run 1 60                   61.24
+run 2 60                   65.96
+union 60                    0.14
+worst_run=70.51 margin_to_150=79.49 step=540.01 margin_to_600=59.99 load1_median=1.78 load1_max=3.06

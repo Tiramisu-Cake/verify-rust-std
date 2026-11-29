@@ -1,0 +1,5 @@
++ PS4='+ $(date +%s.%N) '
++ 1795939112.674844139 export PYTHONDONTWRITEBYTECODE=1
++ 1795939112.679134685 PYTHONDONTWRITEBYTECODE=1
++ 1795939112.682404220 python3 run.py pins
++ 1795939113.658706905 timeout --kill-after=5s 150s python3 -m unittest discover -v
