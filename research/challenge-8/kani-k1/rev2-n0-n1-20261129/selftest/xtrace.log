@@ -1,0 +1,14 @@
++ PS4='+ $(date +%s.%N) '
++ 1795933841.519098276 export PYTHONDONTWRITEBYTECODE=1
++ 1795933841.521450977 PYTHONDONTWRITEBYTECODE=1
++ 1795933841.527732154 python3 run.py pins
++ 1795933842.201435634 timeout --kill-after=5s 150s python3 -m unittest discover -v
++ 1795933965.816822791 for start_seconds in 1 5 60
++ 1795933965.820215388 printf 'Self-test with monotonic starting at %s s\n' 1
++ 1795933965.823129853 timeout --kill-after=5s 150s python3 - 1
++ 1795934088.904166987 for start_seconds in 1 5 60
++ 1795934088.907063554 printf 'Self-test with monotonic starting at %s s\n' 5
++ 1795934088.909642399 timeout --kill-after=5s 150s python3 - 5
++ 1795934206.625608672 for start_seconds in 1 5 60
++ 1795934206.628685535 printf 'Self-test with monotonic starting at %s s\n' 60
++ 1795934206.632009721 timeout --kill-after=5s 150s python3 - 60
