@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** (FIX2 после повторного ревью NO_GO, [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка предложена ниже). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, локальный trigger `906c3338a4` (прежние `faa001056c` и `f125aad5c6` заменены). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` для `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` (локально), локальный trigger попытки 2 `fc0be60908`. Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -17,7 +17,9 @@ Cargo, rustc, Kani и CBMC локально не запускались. Push, d
 | Workflow и инструменты **W** | `6c9edda4de3ee9ffe8c928f26378c78ff6e5a1d5` | `51187e7d04bdedb54a6be1c7bbed950afbeacbde` | M; только `.github/workflows/ch8-ub-census.yml` и `ch8-ub-census/` |
 | Workflow FIX1 **W1** | `8ab8ab9c62430a5cc03b5a0a2921e8abbaf14993` | `88d9b47d86c26337905b277a6f75ba9a0c82873f` | W; только `ch8-ub-census.yml` и `ch8-ub-census/` |
 | Workflow FIX2 **W2** | `dc8db0b4935bdc98b4c49b65481a15090c828e6d` | `aa6eb96c03f4a1348c76d3d3a93ea30c97e1d9a9` | W1; только `ch8-ub-census.yml` и `ch8-ub-census/`, голова ветки |
-| Trigger **T**, локально | `906c3338a436c290a76f393fc174476a06310174` | `3985c29d2cb2ed488ed09eaa6194a30be9646779` | W2; только `RUN-REQUEST.json`: `go` false→true, `attempt` 0→1. Без `[skip ci]` |
+| Trigger **T** попытки 1 | `906c3338a436c290a76f393fc174476a06310174` | `3985c29d2cb2ed488ed09eaa6194a30be9646779` | W2; только `RUN-REQUEST.json`: `go` false→true, `attempt` 0→1. Без `[skip ci]`. Запущен координатором: run `46909974898` |
+| Workflow FIX3 **W3**, локально | `0a897a1de9afba6575850aa2be44b5e953dc2bfe` | `6363bdfddb552643f13d24038d4a597c5d391344` | T попытки 1 (fast-forward); только `ch8-ub-census.yml` и `ch8-ub-census/`; `RUN-REQUEST.json` v2 с `go=false`; `[skip ci]` |
+| Trigger **T2** попытки 2, локально | `fc0be609086deb61aeab85e9bed3d795469ef00f` | `fbbc9a78898af623d3e0231f0fba7a2f2c31bb10` | W3; только `RUN-REQUEST.json`: `go` false→true, `attempt` 1→2. Без `[skip ci]`. Ветка `local/ch8-ub-census-trigger-20261202` |
 | Kani pin (U, V0, A) | `87c87010eda7797d7fa14033ca68bcbe17184a63` | `dc193aee93e8b6f2764ae49705337d62e5611540` | upstream, из `tool_config/kani-version.toml` кандидата |
 | Kani **V1** | `4caf097d845ae8b859a18c4327b3694efd6f743a` | `082872b48f061601c75aa8576963ee563b2198dd` | `8c6dba5935`; только `rust-toolchain.toml` = blob `7f0da183ec` из `87c87010ed`. Тот же кандидат, что в FIX7 `45916547252`. Относительно пина: kani5205 (valid-value checks), cargo update `9d3e7a9b27` (`Cargo.lock`) и macOS-правки kissat (`build-bundle/action.yml`, `install_kissat.sh`); исходники compiler/driver/library = пин + kani5205 |
 | Kani **V2** | `59ef3a579c279b60b43831ad1095fd29b80087f6` | `653c48f2c1f89b537bb7175fb40271185f9924c7` | octopus: V1, kani5234 head `31edb353c5`, kani5235 head `3920b8659d` |
@@ -112,22 +114,23 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 
 ## Формат CSV
 
-`results.csv` на вызов и общий `ub-census.csv` в `ub-census-summary`. Общий файл добавляет `identity_ok` (`true` / `false` / `n/a` для строки, достроенной из-за отсутствующего артефакта), `std_partition` (из discovery), а также `a_outcome` и `a_verification_time_s` (если передан `--baseline-a`).
+`results.csv` на вызов и общий `ub-census.csv` в `ub-census-summary`. Общий файл добавляет `source` (FIX3: `run <id>`, откуда строка), `identity_ok` (`true` / `false` / `n/a` для строки, достроенной из-за отсутствующего артефакта), `std_partition` (из discovery), а также `a_outcome` и `a_verification_time_s` (если передан `--baseline-a`). Рядом `aggregate.json` (FIX3): источники, ресурсы по конфигурациям, `cross_run_ok`, `identity_problems`, `coverage`, `ignored`.
 
 | Колонка | Смысл |
 | --- | --- |
-| `config`, `invocation`, `kani`, `kani_commit`, `flags`, `std_commit`, `partition` | идентичность; у контролей `partition=0` |
+| `config`, `invocation`, `kani`, `kani_commit`, `flags`, `std_commit`, `partition` | идентичность; у контролей `partition=0`; `partition` — стандартная партиция census 1–4 и при шардах |
 | `harness`, `kind` | полное имя и `standard-harnesses` / `contract-harnesses` |
-| `outcome` | `VERIFIED` = COMPLETED/SUCCESS. `FAILED`: есть упавшая проверка не класса `unsupported_construct`. `UNSUPPORTED`: все упавшие проверки этого класса. `FAILED_NO_CHECK` (FIX1): вердикт FAILURE без единой упавшей проверки, в описании `failure_kind` и число undetermined/error/unknown. `TIMEOUT`. `OOM` (в сводке — `OOM_CAP` / `OOM_OTHER`). `CRASH`: CBMC завершился аварийно или без результатов, в том числе «CBMC failed with status N» и «did not finish reporting» из output-файла. `NOT_RUN`: нет ни в export, ни в output-файле, например при ошибке компиляции или сборки Kani |
+| `outcome` | `VERIFIED` = COMPLETED/SUCCESS. `FAILED`: есть упавшая проверка не класса `unsupported_construct`. `UNSUPPORTED`: все упавшие проверки этого класса. `FAILED_NO_CHECK` (FIX1): вердикт FAILURE без единой упавшей проверки, в описании `failure_kind` и число undetermined/error/unknown. `TIMEOUT`. `OOM` (в сводке — `OOM_CAP` / `OOM_GUARD` / `OOM_OTHER`). `CRASH`: CBMC завершился аварийно или без результатов, в том числе «CBMC failed with status N» и «did not finish reporting» из output-файла. `NOT_RUN`: нет ни в export, ни в output-файле, например при ошибке компиляции или сборки Kani |
 | `failed_id`, `failed_class`, `failed_description`, `failed_location` | первая упавшая проверка в порядке Kani, приоритет у не-unsupported; описание до 400 символов; `файл:строка` |
 | `n_failed`, `n_failed_unsupported`, `unsupported_failed_ids` | число упавших и сколько из них unsupported |
 | `n_properties`, `covers_total`, `covers_satisfied` | для оценки вакуумности: unsupported-проверка — assert+assume(false), за ней путь отсекается |
 | `verification_time_s` | VT от Kani (export или output-файл) |
 | `cbmc_wall_s`, `cbmc_peak_rss_kib`, `rss_source` | wall и пик CBMC. `rss_source`: `RU_MAXRSS` (точно) / `BEAT_LOWER_BOUND` (таймаут, нижняя граница) / `NONE` |
-| `oom_source` | `CENSUS_RSS_CAP` или `CBMC_OR_KERNEL` |
+| `oom_source` | `CENSUS_RSS_CAP`, `CENSUS_MEMGUARD` (FIX3) или `CBMC_OR_KERNEL` |
 | `harness_timeout` | `600s` |
 | `issue_hint` | `HINT:<issue>` по [`known-issues.json`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/known-issues.json) или `UNCLASSIFIED`. Это подсказка, не вердикт |
-| `result_source` | `EXPORT_JSON` / `OUTPUT_FILE` / `NONE` |
+| `result_source` | `EXPORT_JSON` / `OUTPUT_FILE` / `NONE`; в общем файле ещё `MISSING_ARTIFACT` |
+| `shard`, `jobs`, `rss_cap_kib` | FIX3: шард `k/n` внутри партиции, `--jobs` и кап RSS вызова (порог для `OOM_CAP`); у строк попытки 1 дополняются из `request.json`: `1/1`, `2`, `13631488` |
 
 **Подсказки.** Строятся по тексту сообщений Kani на пине. Тексты: «checking validity of `{check}` for `{ty}`», «memory initialization for pointers to …», «memory initialization of intrinsic …», «dereference on a union field», «initialization checks across …». Состояния issues сверены 2026-12-02:
 - kani3762 закрыт слиянием kani5205 (есть в V1/V2);
@@ -174,18 +177,22 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
   - `prepare U p1` на штатном TOML кандидата прошёл сверку пина.
   - `gate` на дереве T вернул 0; на W (`go=false`) и для `refs/heads/main` — 1.
 
-| Вход gate | SHA-256 |
-| --- | --- |
-| `configs.json` | `6eebb23d9db95e53601d8bf6d38f5dcec66dc9ab3fc4888696fcb9aa41e33c3a` |
-| `harnesses.tsv` | `407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f` |
-| `known-issues.json` | `ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e` |
-| `census.py` | `d3e02d7e898a75ebc29f3c29c4edcd3eae6f571e7c0a3adad0da27c5b42d25b6` |
-| `cbmc_wrap.py` | `dcf1875c81662f73248e3ef99611be2f1b8a508da446b2fe2912d38f8051eb50` |
-| `run-invocation.sh` | `c7e9446606ec7f7165c60b83e3ee9aec222be7905ab2ae692f0f46e41494752e` |
-| `pack-outputs.sh` (FIX2) | `c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2` |
-| `.github/workflows/ch8-ub-census.yml` | `095aa55679a7805ddac3008dae708d9e6e6bc7d27afda004eef077fc183435f3` |
+| Вход gate | SHA-256 на W3/T2 (FIX3) | Было на W2/T (попытка 1) |
+| --- | --- | --- |
+| `configs.json` | `7faa7a3ff41aa8e11caa675757c74111dbaa275dd574bae732daec1b76a1790a` | `6eebb23d9db95e53601d8bf6d38f5dcec66dc9ab3fc4888696fcb9aa41e33c3a` |
+| `harnesses.tsv` | `407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f` | без изменений |
+| `known-issues.json` | `ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e` | без изменений |
+| `census.py` | `3408470e7ff3f9ce2c0285da785cefab1702a8e79ab0f4a3c550bfce408032fe` | `d3e02d7e898a75ebc29f3c29c4edcd3eae6f571e7c0a3adad0da27c5b42d25b6` |
+| `cbmc_wrap.py` | `dcf1875c81662f73248e3ef99611be2f1b8a508da446b2fe2912d38f8051eb50` | без изменений |
+| `run-invocation.sh` | `298f672c6d1171453e7b6b1e518e0c0ab685e01cd59a93890cfcdd2ac713aaf7` | `c7e9446606ec7f7165c60b83e3ee9aec222be7905ab2ae692f0f46e41494752e` |
+| `pack-outputs.sh` | `c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2` | без изменений |
+| `.github/workflows/ch8-ub-census.yml` | `e9bce346d6b4bb88df42128525955918564b52791c88047ecbf0a9503e6c4ec5` | `095aa55679a7805ddac3008dae708d9e6e6bc7d27afda004eef077fc183435f3` |
+
+`test_census.py` в gate не входит; на W3 его SHA-256 `ad87568ae1cfde0e65aa8537c0887ebd9f671b498c82b6823fb5eec6813ac55c`.
 
 ## Порядок запуска для координатора (после ревью и GO)
+
+Попытка 1 запущена по этому порядку (run `46909974898`). Порядок для попытки 2 — в [разделе FIX3](#порядок-запуска-попытки-2).
 
 1. Сверить головы трёх PR (`gh api repos/model-checking/kani/pulls/<N> --jq .head.sha`): 5196 → `1c6e63b1f786612b7302df6c94abe5248906de12`, 5234 → `31edb353c5bbc5b04f7db478a172d360e7f74a50`, 5235 → `3920b8659de4a1e54a3542636b1ebddbbba40951`. На 2026-12-02 14:48Z все три совпадают. Если сдвинулась 5234 или 5235 — пересобрать V2 octopus-merge на новых головах и обновить `kani.v2`. Если сдвинулась 5196, U2 пересобрать на новой голове:
    - один коммит с blob `7f0da183ec` в `rust-toolchain.toml`;
@@ -234,11 +241,97 @@ M не менялся. Поверх W — коммит W1 `8ab8ab9c62` (толь
 
 Повторены: YAML (без дублей ключей, 22 shell-блока `bash -n`), `bash -n` обоих скриптов, `git diff --cached --check`, 31 синтетический тест.
 
+## FIX3 после попытки 1 (run 46909974898)
+
+Попытка 1: V0, V1, V2, все четыре контрольных job, discovery и aggregate прошли. Итог: V0 — 14 VERIFIED / 233 UNSUPPORTED, V1 — 237 / 10 TIMEOUT, V2 — 238 / 9 TIMEOUT. FAILED нет. Все 8 jobs U и U2 потеряли раннер (`The runner has received a shutdown signal`, exit 143) на 35–80-й минуте шага, артефактов U/U2 нет. M и W…W2 не менялись. Сначала подтянут коммит запуска (`git merge --ff-only origin/ci/ch8-ub-census-20261202` → `906c3338a4`). Поверх него — коммит **W3** `0a897a1de9` (только `ch8-ub-census/` и workflow, `[skip ci]`, `RUN-REQUEST.json` v2 с `go=false`). Trigger попытки 2 **T2** `fc0be60908` — на W3, локально. Gate на T2: 0 (16 census-job, controls `[]`, discover `false`, reuse `[46909974898]`); на W3 (`go=false`) и чужом ref: 1.
+
+### Причина гибели раннеров
+
+Версия координатора («`run-invocation.sh` снимает `KANI_JOBS`, и `run-kani.sh` идёт с голым `-j`») по коду и логам не подтверждается:
+
+- `run-kani.sh` кандидата читает `KANI_JOBS` только в `run_verification_subset` (строки 222–228; вызов — строка 309), то есть в режиме `WORKER_INDEX`/`WORKER_TOTAL`. Census идёт неворкерной веткой (строки 310–317): `kani verify-std … "${command_args[@]}" --cbmc-args --object-bits 12`. Там `-j` нет вообще, а наш `--jobs=2` из `kani-args.txt` доходит как есть. Так было и в попытке 1: `kani-args.txt` вызовов в артефактах `controls-*` содержит `--jobs=2`. `unset KANI_JOBS` в `run-invocation.sh` на этой ветке ничего не меняет.
+- В пяти доступных логах U/U2 (`cj-*.log`; p1/p2 GitHub не отдаёт) встречаются только `Thread 0:` (1595 строк) и `Thread 1:` (438). `Thread 2`/`Thread 3` нет, CBMC шло не больше двух одновременно.
+
+Вероятная причина — сумма капов. При `--jobs=2` и капе 13 GiB на процесс два CBMC вместе могли занять 26 GiB, а раннер по `runner.txt` попытки 1 даёт 15 983 MiB всего, 14 967 MiB available и 3 GiB swap. Кап на процесс сумму не ограничивал. В момент гибели в логах обоих потоков шли тяжёлые сетевые u64-harness (`network::insertion_safety_u64_n20_offsets*`, `network::mutating_insertion_safety_cell_n20_offsets1_to4`, `helper_contracts::insertion_safety_u64_len3`). У V1 те же harnesses доходили до 4,0–6,2 GiB к таймауту, а `-Z uninit-checks` добавляет к ним инструментацию. Прямого замера нет: `memavailable.tsv` погиб вместе с раннером. Поэтому это вывод, а не измерение. V-jobs в том же окне (15:38–15:59Z) выжили, общей аварии платформы не видно.
+
+### Что изменено
+
+1. **Только U и U2.** `RUN-REQUEST.json` (схема v2) явно называет, что исполняет этот run (`run`) и что агрегат берёт из прежних прогонов (`reuse`: run id и полный `head_sha`). `gate` проверяет выбор:
+   - оба поля есть, иначе gate падает и ничего не стартует;
+   - конфигурации и контрольные job известны, каждая взята ровно одним источником, вместе они покрывают все пять конфигураций и все четыре job;
+   - discovery — ровно из одного источника; `run_id` — целое, `head_sha` — 40 hex.
+
+   Gate пишет выходы `census_matrix`, `census_count`, `controls`, `controls_count`, `discover`. Census и controls берут матрицы из них, у discover, census и controls есть `if:` по этим выходам. Для попытки 2: `run = {census_configs: [U, U2], controls: [], discover: false}`, `reuse = [{run_id: 46909974898, head_sha: 906c3338a4…, census_configs: [V0, V1, V2], controls: [pin, v1, v2, u2], discover: true}]`. Стартуют gate, 16 census-job и aggregate.
+2. **Ресурсы.** В `configs.json` теперь `jobs: 2`, `rss_cap_kib: 6291456` (6 GiB на процесс CBMC), `runner_cap_budget_kib: 12582912`. `load_configs` отвергает конфиг, где `jobs × cap` больше бюджета. Сумма капов 12 GiB оставляет около 3 GiB из 15 GiB available на kani-driver, goto-instrument и раннер. Цена: harness, которому нужно больше 6 GiB, станет `OOM_CAP`, а не TIMEOUT. В V1 самый большой пик среди VERIFIED — 5,06 GiB (`helper_contracts::insertion_safety_u64_len3`), все шесть пиков выше 5,4 GiB — у TIMEOUT. `KANI_JOBS` не используется: неворкерная ветка `run-kani.sh` его не читает (см. выше), параллелизм задаёт `--jobs` из `kani-args.txt`.
+3. **Memguard.** Вместо bash-сэмплера `run-invocation.sh` запускает `census.py memguard`:
+   - каждые 5 с пишет `memavailable.tsv` в прежнем формате;
+   - каждые 60 с пишет строку `census-mem: … MemAvailable … MiB; live CBMC RSS MiB: …` в лог job — она сохраняется, даже если раннер умрёт до upload;
+   - раз в секунду проверяет порог: при `MemAvailable < 1 GiB` (`memguard_min_available_kib`) убивает `SIGKILL` самый большой живой CBMC. Кандидаты — только процессы, о старте которых сообщил shim, без записи `end`, с `comm == cbmc` (защита от переиспользования pid).
+
+   Shim отдаёт 137, kani-driver пишет `OUT_OF_MEMORY`. `collect` по `memguard.jsonl` ставит `oom_source=CENSUS_MEMGUARD`, в сводке это отдельный столбец `OOM_GUARD`. В `summary.json` добавлены `resources`, `memguard_kills`, `min_mem_available_kib`.
+4. **Шарды.** Каждая из 4 стандартных партиций (round-robin по `harnesses.tsv`, как раньше) делится на `shards: 2` по позиции внутри партиции. Получается 8 job на конфигурацию, id `U-p1s1` … `U2-p4s2`, размеры 31/31/31/31/31/31/31/30. Колонка `partition` в CSV — по-прежнему номер стандартной партиции census, новая колонка `shard` — `k/n`. `std_partition` (штатная партиция CI из discovery) от шардов не зависит. В `request.json` каждого вызова записаны `partition`, `shard`, `shards`, `jobs`, `rss_cap_kib`, `memguard_min_available_kib`. В CSV на каждой строке — `shard`, `jobs`, `rss_cap_kib`, `source`. Таблица «Sources and resources» в `SUMMARY.md` даёт по конфигурации источник, число вызовов, `--jobs`, кап в GiB, шарды и порог memguard, так что `OOM_CAP` читается с правильным порогом: у U/U2 6 GiB, у V0/V1/V2 попытки 1 — 13 GiB.
+5. **Сводная агрегация.** Шаг aggregate (`permissions: actions: read`):
+   - скачивает артефакты этого run;
+   - для каждого `reuse` берёт запись run из API (`gh api …/actions/runs/<id>` → `run.json`) и его артефакты `ub-census-*` (`gh run download`);
+   - запускает `census.py aggregate --request RUN-REQUEST.json --reuse-root … --run-id $GITHUB_RUN_ID`.
+
+   Aggregate берёт из каждого источника только назначенное ему: census по `config`, controls по Kani, discovery. Прочее (например, частичный `U-p1` из прошлого run и старый `ub-census-summary`) идёт в список «Ignored». Проверка идентичности между прогонами:
+   - запись reused run: `id`, `head_sha`, `head_branch` и `path` workflow совпадают с запросом;
+   - в каждом выбранном вызове `request.json` называет Std `791b83df97`/`ee5ae2e4d5` (controls — `0c101b2d39`), Kani commit/tree и флаги из `configs.json`;
+   - собственный `identity_ok` вызова истинен;
+   - каждый запрошенный harness есть в `harnesses.tsv`, и ни один не запрошен дважды для одной конфигурации;
+   - у каждого Kani (`pin` — общий для U, V0 и контролей pin) один набор версий `tools` по всем вызовам обоих прогонов.
+
+   Результат — раздел «Cross-run identity» в `SUMMARY.md` и `aggregate.json` (`cross_run_ok`, `identity_problems`, `coverage` — сколько из 247 запрошено по каждой конфигурации, `ignored`, `sources`, `resources`). При расхождении aggregate всё равно пишет и загружает сводку, но шаг завершается с 1. Строки старого формата (`results.csv` без `shard`/`jobs`/`rss_cap_kib`) дополняются из `request.json` вызова.
+6. **Контроли: два отказа у мутанта.** Разбор по артефактам `controls-v1`, `controls-v2`, `controls-u2` (`export.json` и Regular-вывод из `result_output_dir.tar.gz`):
+
+   | Мутант | Упавшие проверки | Описание | Место |
+   | --- | --- | --- | --- |
+   | V1, V2 `valid_char_stable_n09_corrupt` | `valid_char_stable_n09_body::<true>.safety_check.21` и `.24` | обе «Undefined Behavior: Invalid value of type `char`» | обе `ub_census.rs:70:26`, `let first = unsafe { *values_ptr };` |
+   | U2 `uninit_merge_scratch_u8_n04_unwritten` | `uninit_merge_scratch_u8_n04_body::<true>.safety_check.7` и `.10` | «Reading from an uninitialized pointer of type `*mut u8`» и «… of type `u8`» | обе `ub_census.rs:110:26`, `let value = unsafe { *dst.add(index) };` |
+
+   В позитивных корнях (тот же код, чтение записанного слота) те же проверки `<false>.safety_check.21/.24` и `.7/.10` есть и проходят (`SUCCESS`). Это две проверки, которые Kani ставит на одно и то же чтение (одна и та же колонка выражения), а не два разных нарушения. Критерий в `census.py` теперь такой: мутант MATCH, если он `FAILED` и каждая упавшая проверка — ожидаемого класса в строке мутации. Класс = `class == safety_check` и описание по `controls.expected_checks` (`^Undefined Behavior: Invalid value of type ` для validity, `^Undefined Behavior: Reading from an uninitialized pointer of type ` для uninit), файл — `ub_census.rs`, строка — маркер. Число отказов показывается, но не обязано быть 1. Колонка `Exactly one` заменена на `All failed expected` и `Failed checks`. Вердикты контролей reused run aggregate пересчитывает по их `export.json`. На реальных артефактах `46909974898`: v1-V1, v2-V2, u2-U2 — MATCH, 2 ожидаемых отказа. pin-U и pin-V0 остаются `FLAG_NOT_WORKING`:
+   - pin-U: `unsupported_construct` «Interaction between raw pointers and unions is not yet supported» на `ub_census.rs:97`, `MaybeUninit::as_mut_ptr`;
+   - pin-V0: `copy_nonoverlapping` для `*const char`.
+
+   Для U на пине это значит, что маршруты со scratch `MaybeUninit` скорее всего дадут UNSUPPORTED, как V0 в попытке 1.
+
+### Длительность попытки 2, оценка
+
+Худший шард: 31 harness, `--jobs=2`, все до таймаута 600 с — ⌈31/2⌉ = 16 волн × 10 мин = 160 мин верификации. Накладные расходы в попытке 1: 1–3 мин до шага Run, 3–5 мин внутри него до первой проверки (сборка Kani, компиляция std). Итого около 170–175 мин против 320 мин шага и 345 мин job. Без шардов худшая партиция (62 harness, 31 волна × 10 мин = 310 мин плюс накладные) упиралась бы в предел шага, поэтому шарды, а таймаут не поднят. Типичный шард U2 ближе к V1: самая долгая партиция V1 — 115 мин VT, то есть 60 мин VT на шард, около 30–40 мин wall при `--jobs=2`. U на пине, судя по контролю, будет быстрым, с массовым UNSUPPORTED. Одновременно 16 census-job + gate + aggregate, под лимитом 20. Минут не тарифицируют: форк публичный.
+
+### Локальные проверки FIX3
+
+- **Синтетика.** [`test_census.py`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/test_census.py): 38 тестов, OK; 8 прогонов подряд — OK после устранения гонки в тесте `run-invocation.sh` (фальшивый `run-kani.sh` ждёт первой записи memguard). Новое и изменённое:
+  - шарды покрывают 247 ровно один раз в каждой конфигурации и не выходят за свою партицию; размеры 31…30; план U+U2 — 16 job;
+  - ресурсы в `request.json`; бюджет `jobs × cap` отвергает кап 7 GiB; худший шард 160 мин;
+  - gate с выходами (`census_matrix` из 16 id, `controls=[]`, `discover=false`, `reuse_runs=[7]`) и 10 негативных случаев выбора: нет `run`/`reuse`/поля, конфигурация занята дважды, конфигурация или job ничьи, discovery у двух источников, короткий `head_sha`, `run_id` строкой, неизвестная конфигурация;
+  - закоммиченный `RUN-REQUEST.json` проходит выбор и называет `46909974898`/`906c3338a4`;
+  - memguard: сквозной тест через настоящий shim (живой CBMC убит, shim 137, `memguard.jsonl`, `rss_by_harness` → `guarded`, `classify` → `CENSUS_MEMGUARD`, сводка → `OOM_GUARD`) и выбор жертвы на поддельном `/proc` (самый большой; переиспользованный pid и завершённый процесс не трогаются; порог 0 и достаточная память — без действия);
+  - `run-invocation.sh` запускает memguard: `memavailable.tsv` и строка `census-mem:` в выводе;
+  - контроли: два ожидаемых отказа → MATCH с `n_failed=2`; второй отказ другого класса, с описанием uninit или на другой строке → MISMATCH;
+  - сводная агрегация: U/U2 из «этого run» в шардах с капом 6 GiB, V0/V1/V2 из run `46909974898` в старом формате (без `shard`/`jobs`/`rss_cap_kib`, кап 13 GiB), контроли с пересчётом вердикта, discovery, лишний `U-p1` в reused run → Ignored. Итог — 247 × 5 без `MISSING_ARTIFACT`, `cross_run_ok`. 9 негативных вариантов дают код 1 и «FAILED» в сводке: чужой `head_sha`, чужая ветка, чужой Kani в reused `V1-p2`, чужой Std, harness в двух шардах, harness вне списка, разные `tools` у одного Kani, вызов с `identity_ok=false`, непокрытая конфигурация;
+  - структура workflow: выходы gate, `if:` и матрицы discover/census/controls, `--shard`, имя артефакта, права и шаги aggregate.
+- **На реальных артефактах попытки 1.** Новый `aggregate` в режиме reuse на скачанных `ub-census-*` из `46909974898` (пустой «этот run»): идентичность OK. V0 14/233, V1 237/10, V2 238/9 и VT совпадают со сводкой попытки 1. U/U2 — 247 `NOT_RUN`. Вердикты 9 контрольных вызовов пересчитаны.
+- YAML без дублей ключей, 23 shell-блока `bash -n`, `bash -n` обоих скриптов, `git diff --check` — чисто.
+
+### Порядок запуска попытки 2
+
+1. Сверить головы kani5196/5234/5235 как в пункте 1 общего порядка (Kani-ветки и `configs.json` не менялись).
+2. Push W3 `0a897a1de9` → `refs/heads/ci/ch8-ub-census-20261202` (fast-forward от `906c3338a4`). У головы `[skip ci]`; workflow и так не стартует, потому что у W3 `go=false`.
+3. Push T2 `fc0be60908` → та же ветка. Стартует один run: gate, 16 census-job U/U2, aggregate. Discover и controls пропускаются.
+4. Опрос не чаще раза в 10 мин. Если раннер всё же погибнет, последние строки `census-mem:` в логе job покажут память. Повтор только упавших шардов этот механизм пока не умеет: `run` выбирает конфигурации целиком.
+
+Предлагаемая строка ledger:
+
+> | `<дата>` | SmallSort UB census for verify-rust-std 733, attempt 2: U and U2 only, 247 harnesses × 2 configs in 4 partitions × 2 shards, --jobs=2, CBMC RSS cap 6 GiB, memguard 1 GiB, aggregated with V0/V1/V2, controls and discovery of run 46909974898 | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261202, std 791b83df97, workflow fix 0a897a1de9 on trigger 906c3338a4, trigger fc0be60908; Kani pin 87c87010ed, U2 b66a0ebef3; review …; GO … | ch8-ub-census.yml … | RESERVED |
+
 ## Риски и границы
 
 - **Вакуумность.** VERIFIED с флагом не доказывает, что проверки класса реально стояли на пути. Если flag-проверки срезаны unsupported-assume ранее по пути, VERIFIED не означает отсутствия UB. Колонки `covers_*` и `n_properties` в сравнении с A помогают это заметить. Контроли показывают, что флаг ловит мутацию на двух маршрутах, а не полноту на всех 247.
-- **Компиляция одним вызовом.** Паника kani-compiler под флагом (класс 4850/4852/4854) роняет всю партицию: все её harnesses получают `NOT_RUN` с логом компиляции. Автоматического деления партиции нет. Решение о повторе принимается по логу.
-- **Пик RSS** — только процессы CBMC. goto-instrument и kani-compiler не входят, их общий след виден в `memavailable.tsv`. При таймауте пик — нижняя граница.
+- **Компиляция одним вызовом.** Паника kani-compiler под флагом (класс 4850/4852/4854) роняет весь вызов (с FIX3 для U/U2 — шард): все его harnesses получают `NOT_RUN` с логом компиляции. Автоматического деления нет. Решение о повторе принимается по логу.
+- **Пик RSS** — только процессы CBMC. goto-instrument и kani-compiler не входят, их общий след виден в `memavailable.tsv` и, с FIX3, в строках `census-mem:` лога job. При таймауте пик — нижняя граница. Memguard убивает только процессы CBMC, запущенные через shim.
+- **Гибель раннера.** Если раннер всё же умрёт, артефакта шарда не будет, его 30–31 harness станут `NOT_RUN` (`MISSING_ARTIFACT`), а последние строки `census-mem:` в логе job покажут память до гибели.
 - **macOS** не измеряется: по заданию только Ubuntu.
 - **Время и соседство.** Census идёт на свежих раннерах. Сравнение с A по партициям — оценка стоимости флага, а не точное измерение.
 - **Kani main.** К 2026-12-02 Kani main ушёл вперёд (`02261a064d`). V1/V2 намеренно сидят на `8c6dba5935` с 11-21, как в REV2 repin. В отчётах это «Kani main `8c6dba5935` с nightly-2026-11-21» с отдельными commit/tree кандидата.
