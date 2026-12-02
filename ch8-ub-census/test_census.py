@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -526,7 +527,7 @@ class GateTests(unittest.TestCase):
         os.makedirs(tmp)
         try:
             for name in ("configs.json", "harnesses.tsv", "known-issues.json", "census.py",
-                         "cbmc_wrap.py", "run-invocation.sh"):
+                         "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh"):
                 shutil.copy(os.path.join(HERE, name), tmp)
             write(os.path.join(root, ".github", "workflows", "ch8-ub-census.yml"), "name: x\n")
             names = os.listdir(tmp) + [census.WORKFLOW]
@@ -671,6 +672,7 @@ class RunInvocationTests(unittest.TestCase):
             write(os.path.join(std, "scripts", "run-kani.sh"), textwrap.dedent("""\
                 #!/usr/bin/env bash
                 printf '%s\\n' "$@" > "$FAKE_ARGV"
+                readlink "$2/result_output_dir" > "$FAKE_LINK"
                 env | grep -E '^(KANI_|WORKER_|RUSTFLAGS)' | sort > "$FAKE_ENV"
                 mkdir -p "$2/result_output_dir" "$2/kani_build"
                 echo "Building Kani from commit: x"; echo "Kani build completed successfully!"
@@ -684,6 +686,7 @@ class RunInvocationTests(unittest.TestCase):
                          "--out", out])
             env = dict(os.environ, PATH=f"{shim}:/usr/bin:/bin",
                        FAKE_ARGV=os.path.join(tmp, "argv"), FAKE_ENV=os.path.join(tmp, "env"),
+                       FAKE_LINK=os.path.join(tmp, "link"),
                        WORKER_INDEX="1", WORKER_TOTAL="4", RUSTFLAGS="--cfg x")
             proc = subprocess.run(["bash", os.path.join(HERE, "run-invocation.sh"), std, out],
                                   env=env, capture_output=True, text=True)
@@ -702,6 +705,9 @@ class RunInvocationTests(unittest.TestCase):
             self.assertTrue(marks["build_start"] and marks["build_end"] and marks["verify_start"])
             self.assertTrue(os.path.isdir(os.path.join(out, "result_output_dir")))
             self.assertFalse(os.path.lexists(os.path.join(std, "result_output_dir")))
+            # During the run, <std>/result_output_dir was a symlink to the invocation dir.
+            self.assertEqual(open(os.path.join(tmp, "link")).read().strip(),
+                             os.path.join(os.path.realpath(out), "result_output_dir"))
         finally:
             shutil.rmtree(tmp)
 
@@ -741,6 +747,146 @@ class RunInvocationTests(unittest.TestCase):
             self.assertEqual((row["outcome"], row["result_source"]), ("VERIFIED", "OUTPUT_FILE"))
         finally:
             shutil.rmtree(tmp)
+
+
+
+def glob_regex(pattern):
+    """actions/upload-artifact style glob (`**`, `*`) as a regex over absolute paths."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + "(?:/.*)?$")
+
+
+def upload_steps():
+    import yaml
+    with open(os.path.join(os.path.dirname(HERE), ".github", "workflows",
+                           "ch8-ub-census.yml")) as handle:
+        wf = yaml.safe_load(handle)
+    found = {}
+    for job_name in ("census", "controls"):
+        steps = wf["jobs"][job_name]["steps"]
+        names = [st.get("name") for st in steps]
+        up = steps[names.index("Upload results")]
+        pack = steps[names.index("Pack per-harness output files")]
+        found[job_name] = (up, pack, names.index("Pack per-harness output files") <
+                           names.index("Upload results"))
+    return found
+
+
+class UploadPathTests(unittest.TestCase):
+    """No uploaded path may contain a character upload-artifact rejects."""
+    FORBIDDEN = set(':"<>|*?')
+
+    def test_workflow_excludes_raw_output_and_packs_it(self):
+        for job, (up, pack, ordered) in upload_steps().items():
+            self.assertTrue(ordered, job)
+            self.assertEqual((up.get("if"), pack.get("if")), ("always()", "always()"), job)
+            lines = up["with"]["path"].splitlines()
+            self.assertEqual(lines, ["${{ runner.temp }}/census",
+                                     "!${{ runner.temp }}/census/**/result_output_dir/**"], job)
+            self.assertIn("pack-outputs.sh", pack["run"])
+
+    def test_uploaded_paths_have_no_forbidden_characters(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            root = os.path.join(tmp, "census")
+            std = fake_std(os.path.join(tmp, "std"))
+            names = []
+            for config, part in (("U", 1), ("V1", 3)):
+                out = os.path.join(root, f"{config}-p{part}")
+                census.main(["prepare", "--config", config, "--partition", str(part),
+                             "--std", std, "--out", out])
+                req = census.load_json(os.path.join(out, "request.json"))
+                for item in req["harnesses"][:3]:
+                    write(os.path.join(out, "result_output_dir", item["harness"]),
+                          "VERIFICATION:- SUCCESSFUL\nVerification Time: 1s\n")
+                    names.append(item["harness"])
+                census.main(["collect", "--out", out])
+            self.assertTrue(all("::" in n for n in names))
+            subprocess.run(["bash", os.path.join(HERE, "pack-outputs.sh"), root], check=True,
+                           capture_output=True)
+            up, _, _ = upload_steps()["census"]
+            patterns = [p.replace("${{ runner.temp }}", tmp) for p in up["with"]["path"].splitlines()]
+            include = [p for p in patterns if not p.startswith("!")]
+            exclude = [glob_regex(p[1:]) for p in patterns if p.startswith("!")]
+            uploaded = []
+            for base in include:
+                for dirpath, _, files in os.walk(base):
+                    for name in files:
+                        path = os.path.join(dirpath, name)
+                        if not any(rx.match(path) for rx in exclude):
+                            uploaded.append(path)
+            self.assertTrue(uploaded)
+            for path in uploaded:
+                rel = os.path.relpath(path, tmp)
+                self.assertFalse(set(rel) & self.FORBIDDEN, rel)
+            tars = [p for p in uploaded if p.endswith("result_output_dir.tar.gz")]
+            self.assertEqual(len(tars), 2)
+            import tarfile
+            members = set()
+            for tar in tars:
+                with tarfile.open(tar) as handle:
+                    members |= {os.path.basename(m.name) for m in handle.getmembers()
+                                if m.isfile()}
+            self.assertEqual(members, set(names))
+            self.assertTrue(any(p.endswith("results.csv") for p in uploaded))
+        finally:
+            shutil.rmtree(tmp)
+
+
+class Fix2Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.std = fake_std(os.path.join(self.tmp, "std"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_incomplete_export_is_reported(self):
+        out = os.path.join(self.tmp, "V1-p1")
+        census.main(["prepare", "--config", "V1", "--partition", "1", "--std", self.std,
+                     "--out", out])
+        req = census.load_json(os.path.join(out, "request.json"))
+        # Kani's early export already carries the full selection, but no harness results.
+        doc = export_doc(req, [], run_state="INCOMPLETE", harness_selection={
+            "matched_count": len(req["harnesses"]), "unmatched_filters": []})
+        census.write_json(os.path.join(out, "export.json"), doc)
+        census.write_json(os.path.join(out, "kani.json"),
+                          {"head": req["kani"]["commit"], "tree": req["kani"]["tree"]})
+        census.write_json(os.path.join(out, "std.json"),
+                          {"head": req["std_commit"], "tree": req["std_tree"]})
+        name = req["harnesses"][0]["harness"]
+        write(os.path.join(out, "result_output_dir", name),
+              "VERIFICATION:- SUCCESSFUL\nVerification Time: 1s\n")
+        census.main(["collect", "--out", out])
+        summary = census.load_json(os.path.join(out, "summary.json"))
+        self.assertEqual(summary["export_run_state"], "INCOMPLETE")
+        self.assertTrue(any("run_state INCOMPLETE" in w for w in summary["warnings"]))
+        self.assertTrue(summary["identity_ok"])
+        self.assertEqual(summary["counts"]["VERIFIED"], 1)
+        self.assertEqual(summary["counts"]["NOT_RUN"], len(req["harnesses"]) - 1)
+
+    def test_aggregate_reports_orphans(self):
+        inp = os.path.join(self.tmp, "in")
+        os.makedirs(os.path.join(inp, "ub-census-U-p2", "U-p2"))
+        census.write_json(os.path.join(inp, "ub-census-U-p2", "U-p2", "summary.json"),
+                          {"invocation": "U-p2", "identity_ok": True, "problems": []})
+        write(os.path.join(inp, "ub-census-U-p3", "U-p3", "results.csv"),
+              ",".join(census.CSV_FIELDS) + "\n")
+        dst = os.path.join(self.tmp, "sum")
+        self.assertEqual(census.main(["aggregate", "--input", inp, "--out", dst]), 0)
+        md = open(os.path.join(dst, "SUMMARY.md")).read()
+        self.assertIn("- aggregate: U-p2: summary.json without results.csv", md)
+        self.assertIn("U-p3/results.csv has no summary.json", md)
+        self.assertIn("two CBMC processes together", md)
 
 
 if __name__ == "__main__":

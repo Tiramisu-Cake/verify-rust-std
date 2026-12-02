@@ -143,18 +143,26 @@ jobs:
           python3 -I ctl/ch8-ub-census/census.py collect \
             --out "$RUNNER_TEMP/census/${{ matrix.config }}-p${{ matrix.partition }}" \
             --metadata-root head/target --kani-dir head/kani_build
+      - name: Pack per-harness output files
+        if: always()
+        run: bash ctl/ch8-ub-census/pack-outputs.sh "$RUNNER_TEMP/census"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ub-census-${{ matrix.config }}-p${{ matrix.partition }}
-          path: ${{ runner.temp }}/census
+          # Kani's per-harness files are named after the harness path with `::`, which
+          # upload-artifact rejects; they travel as result_output_dir.tar.gz instead.
+          path: |
+            ${{ runner.temp }}/census
+            !${{ runner.temp }}/census/**/result_output_dir/**
           retention-days: 30
       - name: Identity and completeness
         run: |
           s="$RUNNER_TEMP/census/${{ matrix.config }}-p${{ matrix.partition }}/summary.json"
           jq '{identity_ok, export_present, counts, problems}' "$s"
-          jq -e '.identity_ok and .export_present and .counts.NOT_RUN == 0' "$s" > /dev/null
+          jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"
+                 and .counts.NOT_RUN == 0' "$s" > /dev/null
 
   controls:
     name: Controls ${{ matrix.kani }}
@@ -216,12 +224,19 @@ jobs:
                 --metadata-root head/target --kani-dir head/kani_build || true
             fi
           done < "$out/invocations.txt"
+      - name: Pack per-harness output files
+        if: always()
+        run: bash ctl/ch8-ub-census/pack-outputs.sh "$RUNNER_TEMP/census"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ub-census-controls-${{ matrix.kani }}
-          path: ${{ runner.temp }}/census
+          # Kani's per-harness files are named after the harness path with `::`, which
+          # upload-artifact rejects; they travel as result_output_dir.tar.gz instead.
+          path: |
+            ${{ runner.temp }}/census
+            !${{ runner.temp }}/census/**/result_output_dir/**
           retention-days: 30
       - name: Identity and completeness
         run: |
@@ -229,7 +244,8 @@ jobs:
           ok=0
           while read -r id; do
             jq -c '{invocation, identity_ok, export_present, control}' "$out/$id/summary.json" || ok=1
-            jq -e '.identity_ok and .export_present' "$out/$id/summary.json" > /dev/null || ok=1
+            jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"' \
+              "$out/$id/summary.json" > /dev/null || ok=1
           done < "$out/invocations.txt"
           exit "$ok"
 

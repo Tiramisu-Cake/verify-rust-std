@@ -278,7 +278,7 @@ def cmd_gate(args):
         if file_sha256(os.path.join(HERE, name)) != digest:
             problems.append(f"{name} digest differs")
     expected_inputs = {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
-                       "cbmc_wrap.py", "run-invocation.sh", WORKFLOW}
+                       "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh", WORKFLOW}
     if set(request.get("inputs_sha256", {})) != expected_inputs:
         problems.append("inputs_sha256 must list exactly " + ", ".join(sorted(expected_inputs)))
     configs = load_configs()
@@ -559,8 +559,14 @@ def cmd_collect(args):
         problems.append(f"kani_build HEAD {identity.get('head')} != {expected['commit']}")
     if identity.get("tree") != expected["tree"]:
         problems.append(f"kani_build tree {identity.get('tree')} != {expected['tree']}")
+    run_state = (export or {}).get("run_state")
     if export is not None:
         problems += export_config_problems(export, request)
+        if run_state != "COMPLETE":
+            # Kani writes an INCOMPLETE export before verification and replaces it at the end,
+            # so INCOMPLETE means the run was cut; PARTIAL means some harness did not finish.
+            warnings.append(f"export run_state {run_state}: results for harnesses missing from "
+                            "it come from output files or are NOT_RUN")
     if export is not None and export.get("kani_commit_dirty"):
         warnings.append("export reports a dirty Kani build")
     if identity.get("dirty_tracked_files"):
@@ -629,7 +635,8 @@ def cmd_collect(args):
         "identity_ok": not [p for p in problems if "export.json" not in p],
         "result_sources": {src: sum(r.get("result_source") == src for r in rows)
                            for src in ("EXPORT_JSON", "OUTPUT_FILE", "NONE")},
-        "export_present": export is not None, "problems": problems, "warnings": warnings,
+        "export_present": export is not None, "export_run_state": run_state,
+        "problems": problems, "warnings": warnings,
         "export_wall_time_s": (export or {}).get("wall_time_s"),
         "tools": (export or {}).get("tools"), "phase_marks": marks,
         "vt_sum_s": round(sum(float(r.get("verification_time_s") or 0) for r in rows), 3),
@@ -771,14 +778,24 @@ def census_counted(rows):
 
 
 def cmd_aggregate(args):
-    rows, summaries = [], []
+    rows, summaries, orphans = [], [], []
     for path in sorted(glob.glob(os.path.join(args.input, "**", "results.csv"), recursive=True)):
         rows += read_csv(path)
         summary_path = os.path.join(os.path.dirname(path), "summary.json")
         if os.path.exists(summary_path):
             summaries.append(load_json(summary_path))
+        else:
+            orphans.append(f"{os.path.relpath(path, args.input)} has no summary.json; its rows "
+                           "count as failed identity")
+    for path in sorted(glob.glob(os.path.join(args.input, "**", "summary.json"), recursive=True)):
+        if not os.path.exists(os.path.join(os.path.dirname(path), "results.csv")):
+            summary = load_json(path)
+            summaries.append(summary)
+            orphans.append(f"{summary.get('invocation', os.path.relpath(path, args.input))}: "
+                           "summary.json without results.csv")
     configs = load_configs()
     rows, problems = complete_census_rows(rows, summaries, configs, load_harnesses())
+    problems = orphans + problems
     std_part = {}
     for path in glob.glob(os.path.join(args.input, "**", "std-partitions.tsv"), recursive=True):
         with open(path, encoding="utf-8", newline="") as handle:
@@ -826,7 +843,9 @@ def render_summary(rows, summaries, baseline, std_part, problems=()):
     configs = sorted({r["config"] for r in rows if r["partition"] != "0"})
     lines = ["# SmallSort UB census", "", "Diagnostic, proof_credit=NONE. Counts use only rows "
              "whose invocation passed the identity checks; controls are listed separately. "
-             "OOM_CAP is the census per-process CBMC cap, which the organizer CI does not have.",
+             "OOM_CAP is the census per-process CBMC cap, which the organizer CI does not have. "
+             "OOM_OTHER can also come from two CBMC processes together exhausting the runner "
+             "at --jobs=2; check memavailable.tsv of that invocation.",
              "", "| Config | Kani | " + " | ".join(SUMMARY_COLUMNS) + " | Excluded | VT sum s |",
              "| --- | --- | " + " | ".join("---:" for _ in SUMMARY_COLUMNS) + " | ---: | ---: |"]
     for config in configs:

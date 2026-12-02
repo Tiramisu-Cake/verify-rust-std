@@ -3,12 +3,13 @@
   "branch": "ci/ch8-ub-census-20261202",
   "go": false,
   "inputs_sha256": {
-    "../.github/workflows/ch8-ub-census.yml": "b9c716aab5e59161ceb7b3482da96f174d931f7679919f5c62448b87986fd69e",
+    "../.github/workflows/ch8-ub-census.yml": "095aa55679a7805ddac3008dae708d9e6e6bc7d27afda004eef077fc183435f3",
     "cbmc_wrap.py": "dcf1875c81662f73248e3ef99611be2f1b8a508da446b2fe2912d38f8051eb50",
-    "census.py": "90e08e202c71d124973d426f72cc98a3f25720d33393e5463804aa619608578b",
+    "census.py": "d3e02d7e898a75ebc29f3c29c4edcd3eae6f571e7c0a3adad0da27c5b42d25b6",
     "configs.json": "6eebb23d9db95e53601d8bf6d38f5dcec66dc9ab3fc4888696fcb9aa41e33c3a",
     "harnesses.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
     "known-issues.json": "ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e",
+    "pack-outputs.sh": "c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2",
     "run-invocation.sh": "c7e9446606ec7f7165c60b83e3ee9aec222be7905ab2ae692f0f46e41494752e"
   },
   "note": "The trigger commit changes only go to true and attempt to 1. proof_credit=NONE.",
