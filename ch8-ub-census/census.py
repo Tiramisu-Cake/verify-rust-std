@@ -126,6 +126,31 @@ def census_plan(configs, rows, config_names):
     return plan
 
 
+RETRY_OUTCOMES = ("OOM_CAP", "OOM_GUARD", "OOM_OTHER", "TIMEOUT")
+
+
+def retry_plan(retry):
+    """Census retry jobs of a run request (`run.census_retry`): each config's explicit harness
+    list, round-robin over ceil(len / shard_size) shards, ids <config>-r<k>."""
+    plan = []
+    for config, names in retry["harnesses"].items():
+        shards = max(1, -(-len(names) // int(retry["shard_size"])))
+        for shard in range(1, shards + 1):
+            plan.append({"config": config, "partition": 0, "shard": shard, "shards": shards,
+                         "id": f"{config}-r{shard}", "mode": "retry",
+                         "harnesses": [n for i, n in enumerate(names) if i % shards + 1 == shard]})
+    return plan
+
+
+def census_positions(rows, parts):
+    """harness -> (standard census partition, position in it)."""
+    positions = {}
+    for partition in range(1, parts + 1):
+        for position, item in enumerate(partition_rows(rows, partition, parts)):
+            positions[item["harness"]] = (partition, position)
+    return positions
+
+
 def read_std_pin(std_dir):
     """Read the Kani commit exactly as scripts/run-kani.sh does (grep '^commit *=')."""
     path = os.path.join(std_dir, "tool_config", "kani-version.toml")
@@ -150,7 +175,7 @@ def kani_selection(configs, kani_key, std_dir, out_dir):
     return {"KANI_TOML_FILE": toml, "KANI_REPO_URL": kani["repo"]}
 
 
-def kani_args(harnesses, flags, census, export_path):
+def kani_args(harnesses, flags, census, export_path, jobs=None):
     """The --kani-args tail. With WORKER_* unset, run-kani.sh runs
     `kani verify-std -Z unstable-options ./library $unstable_args --no-assert-contracts <tail>
     --cbmc-args --object-bits 12`, which equals the token order of its partition mode
@@ -158,7 +183,8 @@ def kani_args(harnesses, flags, census, export_path):
     args = []
     for name in harnesses:
         args += ["--harness", name]
-    args += ["--exact", f"--jobs={int(census['jobs'])}", "--output-format=terse"]
+    jobs = census["jobs"] if jobs is None else jobs
+    args += ["--exact", f"--jobs={int(jobs)}", "--output-format=terse"]
     args += list(flags)
     args += ["--harness-timeout", census["harness_timeout"]]
     args += ["-Z", "export-json", "--export-json", export_path, "--output-into-files"]
@@ -201,6 +227,8 @@ def cmd_prepare(args):
     cfg = configs["configs"][args.config]
     out_dir = os.path.abspath(args.out)
     os.makedirs(out_dir, exist_ok=True)
+    if args.retry_shard is not None:
+        return prepare_retry(args, configs, rows, cfg, out_dir)
     selected = shard_rows(partition_rows(rows, args.partition, census["partitions"]),
                           args.shard, census["shards"])
     names = [row["harness"] for row in selected]
@@ -220,6 +248,46 @@ def cmd_prepare(args):
     write_invocation(out_dir, request, env)
     print(f"{invocation}: {len(names)} harnesses, Kani {cfg['kani']}, jobs {census['jobs']}, "
           f"RSS cap {census['rss_cap_kib']} KiB")
+    return 0
+
+
+def prepare_retry(args, configs, rows, cfg, out_dir):
+    """One retry job: shard k of the config's explicit harness list in the run request, with the
+    retry's own --jobs, RSS cap and memguard floor. Each harness keeps its standard census
+    partition in the CSV."""
+    require(args.request, "--retry-shard needs --request")
+    request_file = load_json(args.request)
+    retry = (request_file.get("run") or {}).get("census_retry")
+    require(isinstance(retry, dict), "the run request has no run.census_retry")
+    problems = check_retry(retry, request_file, configs, {r["harness"] for r in rows})
+    require(not problems, "census_retry: " + "; ".join(problems))
+    jobs = [j for j in retry_plan(retry)
+            if j["config"] == args.config and j["shard"] == args.retry_shard]
+    require(len(jobs) == 1, f"no retry shard {args.retry_shard} for {args.config}")
+    job, census, res = jobs[0], configs["census"], retry["resources"]
+    by_name = {r["harness"]: r for r in rows}
+    positions = census_positions(rows, census["partitions"])
+    harnesses = [{"harness": n, "kind": by_name[n]["kind"], "partition": positions[n][0]}
+                 for n in job["harnesses"]]
+    env = kani_selection(configs, cfg["kani"], args.std, out_dir)
+    request = {
+        "schema": "ch8-ub-census-request-v2", "proof_credit": "NONE", "kind": "census",
+        "config": args.config, "invocation": job["id"],
+        "partition": None, "partitions": census["partitions"],
+        "shard": job["shard"], "shards": job["shards"],
+        "retry": {"base_run_id": retry["base_run_id"], "outcomes": retry["outcomes"],
+                  "shard_size": retry["shard_size"]},
+        "kani_key": cfg["kani"], "kani": configs["kani"][cfg["kani"]], "flags": cfg["flags"],
+        "std_commit": configs["std"]["census_commit"], "std_tree": configs["std"]["census_tree"],
+        "harnesses": harnesses, "harness_timeout": census["harness_timeout"],
+        "jobs": res["jobs"], "rss_cap_kib": res["rss_cap_kib"],
+        "memguard_min_available_kib": res["memguard_min_available_kib"],
+        "kani_args": kani_args(job["harnesses"], cfg["flags"], census,
+                               os.path.join(out_dir, "export.json"), jobs=res["jobs"]),
+    }
+    write_invocation(out_dir, request, env)
+    print(f"{job['id']}: retry of {len(harnesses)} harnesses from run {retry['base_run_id']}, "
+          f"Kani {cfg['kani']}, jobs {res['jobs']}, RSS cap {res['rss_cap_kib']} KiB")
     return 0
 
 
@@ -311,7 +379,55 @@ WORKFLOW = "../.github/workflows/ch8-ub-census.yml"
 REQUEST_SCHEMA = "ch8-ub-census-run-request-v2"
 
 
-def check_selection(request, configs):
+def check_retry(retry, request, configs, names):
+    """`run.census_retry`: rerun an explicit list of (config, harness) rows of one reused run,
+    each of which the aggregate then replaces, with resources of its own."""
+    problems = []
+    for key in ("base_run_id", "outcomes", "resources", "shard_size", "harnesses"):
+        if key not in retry:
+            problems.append(f"census_retry: {key} missing")
+    if problems:
+        return problems
+    base = [e for e in request.get("reuse") or [] if e.get("run_id") == retry["base_run_id"]]
+    if len(base) != 1:
+        problems.append(f"census_retry: base_run_id {retry['base_run_id']!r} is not a reused run")
+    outcomes = retry["outcomes"]
+    if not isinstance(outcomes, list) or not outcomes or \
+            any(o not in RETRY_OUTCOMES for o in outcomes):
+        problems.append(f"census_retry: outcomes must be a non-empty subset of {RETRY_OUTCOMES}")
+    res = retry["resources"] if isinstance(retry["resources"], dict) else {}
+    ints = {k: res.get(k) for k in ("jobs", "rss_cap_kib", "memguard_min_available_kib")}
+    if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in ints.values()) or \
+            ints["jobs"] < 1 or ints["rss_cap_kib"] < 1:
+        problems.append("census_retry: resources need integer jobs >= 1, rss_cap_kib >= 1 and "
+                        "memguard_min_available_kib >= 0")
+    elif ints["jobs"] * ints["rss_cap_kib"] > configs["census"]["runner_cap_budget_kib"]:
+        problems.append("census_retry: jobs x rss_cap_kib exceeds runner_cap_budget_kib")
+    size = retry["shard_size"]
+    if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+        problems.append("census_retry: shard_size must be an integer >= 1")
+    lists = retry["harnesses"]
+    if not isinstance(lists, dict) or not lists:
+        return problems + ["census_retry: harnesses must map configs to harness lists"]
+    for config, items in lists.items():
+        if config not in configs["configs"]:
+            problems.append(f"census_retry: unknown config {config}")
+            continue
+        if base and config not in base[0].get("census_configs", []):
+            problems.append(f"census_retry: {config} is not a census config of the base run")
+        if not isinstance(items, list) or not items:
+            problems.append(f"census_retry: {config} needs a non-empty harness list")
+            continue
+        if len(set(items)) != len(items):
+            problems.append(f"census_retry: {config} lists a harness twice")
+        unknown = [h for h in items if h not in names]
+        if unknown:
+            problems.append(f"census_retry: {config} harnesses outside harnesses.tsv: "
+                            f"{unknown[:3]}")
+    return problems
+
+
+def check_selection(request, configs, names=None):
     """`run` names what this run executes and `reuse` the earlier runs whose artifacts the
     aggregate takes. Both are required and explicit (a missing field runs nothing); together
     they must name every census config, every control job and the discovery exactly once."""
@@ -364,13 +480,24 @@ def check_selection(request, configs):
             problems.append(f"{key} neither run nor reused: {', '.join(missing)}")
     if len(discover) != 1:
         problems.append(f"discovery must come from exactly one source, got {discover or 'none'}")
+    if run.get("census_retry") is not None:
+        if not isinstance(run["census_retry"], dict):
+            problems.append("run: census_retry must be an object")
+        else:
+            if names is None:
+                names = {r["harness"] for r in load_harnesses()}
+            problems += check_retry(run["census_retry"], request, configs, names)
     return problems
 
 
 def gate_outputs(request, configs, rows):
     run = request["run"]
-    plan = census_plan(configs, rows, run["census_configs"])
-    include = [{k: job[k] for k in ("config", "partition", "shard", "id")} for job in plan]
+    plan = [dict(job, mode="census") for job in census_plan(configs, rows,
+                                                           run["census_configs"])]
+    if run.get("census_retry"):
+        plan += retry_plan(run["census_retry"])
+    include = [{k: job[k] for k in ("config", "partition", "shard", "id", "mode")}
+               for job in plan]
     controls = [k for k in configs["controls"]["jobs"] if k in run["controls"]]
     return {"census_matrix": json.dumps({"include": include}, separators=(",", ":")),
             "census_count": str(len(include)),
@@ -401,7 +528,7 @@ def cmd_gate(args):
     configs = load_configs()
     rows = load_harnesses()
     check_harness_list(configs, rows)
-    problems += check_selection(request, configs)
+    problems += check_selection(request, configs, {r["harness"] for r in rows})
     outputs = {} if problems else gate_outputs(request, configs, rows)
     print(json.dumps({"go": request.get("go"), "attempt": request.get("attempt"),
                       "problems": problems, "census_jobs": outputs.get("census_count"),
@@ -938,7 +1065,8 @@ def cmd_collect(args):
         base = {"config": request["config"], "invocation": request["invocation"],
                 "kani": request["kani_key"], "kani_commit": expected["commit"],
                 "flags": " ".join(request["flags"]), "std_commit": request["std_commit"],
-                "partition": request["partition"], "harness": name, "kind": item["kind"],
+                "partition": item.get("partition", request["partition"]), "harness": name,
+                "kind": item["kind"],
                 "harness_timeout": request["harness_timeout"], **request_resources(request),
                 "cbmc_wall_s": round(res["wall"], 3) if res.get("ends") else "",
                 "cbmc_peak_rss_kib": res.get("peak", "") if res else "",
@@ -1186,6 +1314,7 @@ def read_invocation(directory, root):
                os.path.basename(directory))
     if isinstance(inv["kani"], dict):
         inv["kani"] = first.get("kani", "")
+    inv["retry"] = (inv["request"] or {}).get("retry") if kind == "census" else None
     return inv
 
 
@@ -1260,6 +1389,76 @@ def invocation_identity(inv, configs, names):
     return problems
 
 
+def retry_identity(inv, retry):
+    """A retry invocation must belong to the request's census_retry: same base run, outcomes and
+    resources, and only harnesses listed for its config."""
+    label = f"{inv['source']}: {inv['name']}"
+    req = inv["request"] or {}
+    if not retry:
+        return [f"{label}: retry invocation, but the run request has no census_retry"]
+    problems = []
+    own = req.get("retry") or {}
+    if own.get("base_run_id") != retry["base_run_id"] or own.get("outcomes") != retry["outcomes"]:
+        problems.append(f"{label}: retry of run {own.get('base_run_id')} {own.get('outcomes')} "
+                        f"!= {retry['base_run_id']} {retry['outcomes']}")
+    for key, want in retry["resources"].items():
+        if req.get(key) != want:
+            problems.append(f"{label}: {key} {req.get(key)!r} != {want!r}")
+    listed = set(retry["harnesses"].get(req.get("config"), []))
+    extra = [h["harness"] for h in req.get("harnesses", []) if h["harness"] not in listed]
+    if extra:
+        problems.append(f"{label}: harnesses not listed for retry: {extra[:3]}")
+    return problems
+
+
+PREV_FIELDS = ["prev_outcome", "prev_source", "prev_invocation", "prev_verification_time_s",
+               "prev_cbmc_peak_rss_kib", "prev_jobs", "prev_rss_cap_kib"]
+
+
+def apply_retry(rows, retry, base_label, retry_ok):
+    """Replace each base-run row of (config, harness) listed in census_retry by the retry row,
+    if the base outcome is one the retry names and the retry invocation passed its identity
+    checks. The replaced row's outcome and resources stay on the new row as prev_*. Returns the
+    rows, identity problems and other problems (a listed row without a retry result keeps its
+    base row)."""
+    listed = {(c, h) for c, names in retry["harnesses"].items() for h in names}
+    base = {(r["config"], r["harness"]): r for r in rows
+            if not r.get("_retry") and r["partition"] != "0" and r.get("source") == base_label}
+    fresh, identity, notes, drop = {}, [], [], set()
+    for row in rows:
+        if not row.get("_retry"):
+            continue
+        key = (row["config"], row["harness"])
+        drop.add(id(row))
+        if not retry_ok.get((row["source"], row["invocation"]), False):
+            continue
+        if key in fresh:
+            identity.append(f"retry: {key[0]} {key[1]} reported twice")
+            continue
+        fresh[key] = row
+    for key in sorted(listed - set(fresh)):
+        notes.append(f"retry: no counted result for {key[0]} {key[1]}; its {base_label} row "
+                     "stays")
+    for key, row in sorted(fresh.items()):
+        old = base.get(key)
+        if key not in listed:
+            identity.append(f"retry: {key[0]} {key[1]} is not listed for retry")
+        elif old is None:
+            identity.append(f"retry: {base_label} has no row for {key[0]} {key[1]}")
+        elif summary_bucket(old) not in retry["outcomes"]:
+            identity.append(f"retry: {key[0]} {key[1]} was {summary_bucket(old)} in "
+                            f"{base_label}, not one of {', '.join(retry['outcomes'])}")
+        else:
+            row.update(prev_outcome=summary_bucket(old), prev_source=old.get("source", ""),
+                       prev_invocation=old["invocation"],
+                       prev_verification_time_s=old.get("verification_time_s", ""),
+                       prev_cbmc_peak_rss_kib=old.get("cbmc_peak_rss_kib", ""),
+                       prev_jobs=old.get("jobs", ""), prev_rss_cap_kib=old.get("rss_cap_kib", ""))
+            drop.add(id(old))
+            drop.discard(id(row))
+    return [r for r in rows if id(r) not in drop], identity, notes
+
+
 def recompute_control(inv, configs):
     """Control verdicts with the current criterion, from the invocation's own export.json; None
     when a root is missing from the export (then the stored verdict stays)."""
@@ -1300,6 +1499,8 @@ def cmd_aggregate(args):
             inv = read_invocation(directory, src["root"])
             wanted = spec.get("census_configs", []) if inv["kind"] == "census" else \
                 spec.get("controls", [])
+            if inv["retry"]:
+                wanted = list((spec.get("census_retry") or {}).get("harnesses", {}))
             key = inv["config"] if inv["kind"] == "census" else inv["kani"]
             if not spec.get("all") and key not in wanted:
                 ignored.append(f"{src['label']}: {inv['rel']}")
@@ -1318,7 +1519,8 @@ def cmd_aggregate(args):
 
     rows, summaries = [], []
     shards_by_config, source_by_config, resources_by = {}, {}, {}
-    requested = {}
+    requested, retried = {}, {}
+    retry = ((request or {}).get("run") or {}).get("census_retry") if checked else None
     for inv in included:
         req, summary = inv["request"], inv["summary"]
         if inv["rows"] is not None and summary is None:
@@ -1340,14 +1542,32 @@ def cmd_aggregate(args):
                 if row.get(key) in (None, ""):
                     row[key] = value
             row["source"] = inv["source"]
+            if inv["retry"]:
+                row["_retry"] = True
             rows.append(row)
         key = (inv["source"], inv["name"])
         if checked:
             own = invocation_identity(inv, configs, names)
+            if inv["retry"]:
+                own += retry_identity(inv, retry)
             identity += own
             if own or source_problems.get(inv["source"]):
                 failed.setdefault(key, []).extend(own + source_problems[inv["source"]])
-        if inv["kind"] == "census":
+        if inv["kind"] == "census" and inv["retry"]:
+            config = inv["config"]
+            for item in (req or {}).get("harnesses", []):
+                retried.setdefault((config, item["harness"]), []).append(key)
+            entry = resources_by.setdefault(f"{config} retry", {
+                "source": set(), "invocations": 0, "jobs": set(), "rss_cap_kib": set(),
+                "shards": set(), "memguard": set()})
+            entry["source"].add(inv["source"])
+            entry["invocations"] += 1
+            if req:
+                entry["jobs"].add(str(res["jobs"]))
+                entry["rss_cap_kib"].add(str(res["rss_cap_kib"]))
+                entry["shards"].add(f"{req.get('shards', 1)} (retry)")
+                entry["memguard"].add(str(req.get("memguard_min_available_kib") or "none"))
+        elif inv["kind"] == "census":
             config = inv["config"]
             source_by_config.setdefault(config, inv["source"])
             if req:
@@ -1368,6 +1588,12 @@ def cmd_aggregate(args):
     for config in configs["configs"]:
         got = {h for (c, h) in requested if c == config}
         coverage[config] = len(got)
+    for (config, harness), keys in sorted(retried.items()):
+        if len(keys) > 1:
+            problem = f"{config}: {harness} retried by {', '.join(k[1] for k in keys)}"
+            identity.append(problem)
+            for key in keys:
+                failed.setdefault(key, []).append(problem)
     for (config, harness), keys in sorted(requested.items()):
         if len(keys) > 1:
             problem = f"{config}: {harness} requested by {', '.join(k[1] for k in keys)}"
@@ -1396,9 +1622,19 @@ def cmd_aggregate(args):
             summary["identity_ok"] = False
             summary["cross_run_problems"] = sorted(set(problems_here))
 
+    retry_notes, retry_rows = [], []
+    if retry:
+        base_label = f"run {retry['base_run_id']}"
+        retry_ok = {(s["source"], s["invocation"]): bool(s.get("identity_ok")) for s in summaries}
+        rows, retry_identity_problems, retry_notes = apply_retry(rows, retry, base_label,
+                                                                 retry_ok)
+        identity += retry_identity_problems
+        retry_rows = [r for r in rows if r.get("_retry")]
+    elif any(r.get("_retry") for r in rows):
+        rows = [r for r in rows if not r.get("_retry")]
     rows, problems = complete_census_rows(rows, summaries, configs, harness_rows,
                                           shards_by_config, source_by_config)
-    problems = orphans + problems
+    problems = orphans + retry_notes + problems
     baseline = {}
     if args.baseline_a:
         with open(args.baseline_a, encoding="utf-8", newline="") as handle:
@@ -1406,7 +1642,7 @@ def cmd_aggregate(args):
                 baseline[rec["harness"]] = rec
     os.makedirs(args.out, exist_ok=True)
     fields = CSV_FIELDS + ["source", "identity_ok", "std_partition", "a_outcome",
-                           "a_verification_time_s"]
+                           "a_verification_time_s"] + PREV_FIELDS
     with open(os.path.join(args.out, "ub-census.csv"), "w", encoding="utf-8",
               newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -1425,9 +1661,16 @@ def cmd_aggregate(args):
                          "census_configs": s["spec"].get("census_configs"),
                          "controls": s["spec"].get("controls"),
                          "discover": s["spec"].get("discover"),
+                         "retry": {c: len(n) for c, n in ((s["spec"].get("census_retry") or {})
+                                                          .get("harnesses") or {}).items()},
                          "head_sha": s["spec"].get("head_sha")} for s in sources],
             "resources": {c: {k: (sorted(v) if isinstance(v, set) else v) for k, v in e.items()}
-                          for c, e in resources_by.items()}}
+                          for c, e in resources_by.items()},
+            "retry": None if not retry else {
+                "base_run_id": retry["base_run_id"], "outcomes": retry["outcomes"],
+                "listed": {c: len(n) for c, n in retry["harnesses"].items()},
+                "replaced": {c: sum(r["config"] == c for r in retry_rows)
+                             for c in retry["harnesses"]}}}
     write_json(os.path.join(args.out, "aggregate.json"), meta)
     with open(os.path.join(args.out, "SUMMARY.md"), "w", encoding="utf-8") as handle:
         handle.write(render_summary(rows, summaries, baseline, std_part, problems, meta))
@@ -1495,7 +1738,9 @@ def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
                          + (f" (head {src['head_sha']})" if src.get("head_sha") else "")
                          + f": census {', '.join(src['census_configs'] or []) or 'none'}; "
                          f"controls {', '.join(src['controls'] or []) or 'none'}; discovery "
-                         f"{'yes' if src['discover'] else 'no'}")
+                         f"{'yes' if src['discover'] else 'no'}"
+                         + ("; retry " + ", ".join(f"{c} {n}" for c, n in src["retry"].items())
+                            if src.get("retry") else ""))
         lines += ["", "## Cross-run identity", ""]
         if not meta.get("identity_checked"):
             lines.append("Not checked (no run request given).")
@@ -1515,6 +1760,25 @@ def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
             lines += ["", f"Ignored artifacts (not selected for their source): "
                       f"{len(meta['ignored'])}"]
             lines += [f"- {i}" for i in meta["ignored"][:40]]
+    if meta.get("retry"):
+        retry = meta["retry"]
+        lines += ["", "## Retried rows", "",
+                  f"Rows of run {retry['base_run_id']} with outcome "
+                  f"{', '.join(retry['outcomes'])}, rerun with the retry resources (Sources: "
+                  "`<config> retry`). The counts above use the retry result; the earlier one is "
+                  "kept in the prev_* columns of ub-census.csv. Listed: " + ", ".join(
+                      f"{c} {n}" for c, n in sorted(retry["listed"].items())) + "; replaced: "
+                  + ", ".join(f"{c} {n}" for c, n in sorted(retry["replaced"].items())) + ".",
+                  "", "| Config | Harness | Before | Before --jobs / cap GiB | Before peak GiB | "
+                  "Before VT s | After | After peak GiB | After VT s |",
+                  "| --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: |"]
+        for r in sorted((r for r in rows if r.get("prev_outcome")),
+                        key=lambda r: (r["config"], r["harness"])):
+            lines.append(f"| {r['config']} | `{r['harness'].split('::verify::')[-1]}` | "
+                         f"{r['prev_outcome']} | {r['prev_jobs']} / {gib([r['prev_rss_cap_kib']])} "
+                         f"| {gib([r['prev_cbmc_peak_rss_kib']])} | "
+                         f"{r['prev_verification_time_s']} | {summary_bucket(r)} | "
+                         f"{gib([r['cbmc_peak_rss_kib']])} | {r['verification_time_s']} |")
     lines += ["", "## VT by standard CI partition (Ubuntu, s)", "",
               "| Config | " + " | ".join(f"p{p}" for p in range(1, 5)) + " |",
               "| --- | " + " | ".join("---:" for _ in range(4)) + " |"]
@@ -1571,8 +1835,11 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("--config", required=True)
-    p.add_argument("--partition", type=int, required=True)
+    p.add_argument("--partition", type=int, default=0)
     p.add_argument("--shard", type=int, default=1)
+    p.add_argument("--retry-shard", type=int, default=None,
+                   help="prepare retry job <config>-r<k> from --request's run.census_retry")
+    p.add_argument("--request", default="", help="RUN-REQUEST.json, for --retry-shard")
     p.add_argument("--std", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_prepare)

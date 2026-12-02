@@ -2,6 +2,7 @@
 """Synthetic tests for the UB census tooling. No cargo, rustc, Kani or CBMC is run."""
 
 import csv
+import glob
 import hashlib
 import json
 import os
@@ -685,7 +686,10 @@ class CrossRunAggregateTests(unittest.TestCase):
             "id": cls.RUN1, "head_sha": cls.HEAD1, "head_branch": "ci/ch8-ub-census-20261202",
             "path": ".github/workflows/ch8-ub-census.yml", "conclusion": "failure",
             "status": "completed", "run_attempt": 1})
+        # The attempt-2 request: U and U2 in this run, the rest from run 1.
         request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        request["run"] = {"census_configs": ["U", "U2"], "controls": [], "discover": False}
+        request["reuse"] = [e for e in request["reuse"] if e["run_id"] == cls.RUN1]
         census.write_json(os.path.join(tree, "request.json"), request)
 
     def aggregate(self, mutate=None):
@@ -901,12 +905,260 @@ class GateTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(data).hexdigest(), digest, name)
         self.assertEqual(req["branch"], "ci/ch8-ub-census-20261202")
         self.assertEqual(census.check_selection(req, census.load_configs()), [])
-        self.assertEqual(req["run"], {"census_configs": ["U", "U2"], "controls": [],
-                                      "discover": False})
+        self.assertEqual({k: v for k, v in req["run"].items() if k != "census_retry"},
+                         {"census_configs": [], "controls": [], "discover": False})
         self.assertEqual([(e["run_id"], e["head_sha"], e["conclusion"], e["run_attempt"])
                           for e in req["reuse"]],
                          [(46909974898, "906c3338a436c290a76f393fc174476a06310174", "failure",
+                           1),
+                          (46932516397, "fc52e085d644053ccf6fc5f2df2949bd7fa93efc", "success",
                            1)])
+
+
+class RetryTests(unittest.TestCase):
+    """Attempt 3: rerun listed rows of run 2 (U, U2) with their own resources, aggregate them
+    over run 2 and the V0/V1/V2, controls and discovery of run 1."""
+    RUN2, HEAD2 = 46932516397, "fc52e085d644053ccf6fc5f2df2949bd7fa93efc"
+    RUN1, HEAD1, TOOLS = (CrossRunAggregateTests.RUN1, CrossRunAggregateTests.HEAD1,
+                          CrossRunAggregateTests.TOOLS)
+    write_inv = classmethod(CrossRunAggregateTests.write_inv.__func__)
+    build = classmethod(CrossRunAggregateTests.build.__func__)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = tempfile.mkdtemp()
+        cls.std = fake_std(os.path.join(cls.base, "std"))
+        cls.names = [r["harness"] for r in census.load_harnesses()]
+        tree = os.path.join(cls.base, "tree")
+        cls.build(tree)
+        # Run 2 = attempt 2's U/U2 (the "in" of the attempt-2 tree).
+        run2 = os.path.join(tree, "reuse", str(cls.RUN2))
+        os.makedirs(run2)
+        shutil.move(os.path.join(tree, "in"), os.path.join(run2, "artifacts"))
+        census.write_json(os.path.join(run2, "run.json"), {
+            "id": cls.RUN2, "head_sha": cls.HEAD2, "head_branch": "ci/ch8-ub-census-20261202",
+            "path": ".github/workflows/ch8-ub-census.yml", "conclusion": "success",
+            "status": "completed", "run_attempt": 1})
+        cls.lists = {"U": cls.names[:3], "U2": [cls.names[5], cls.names[100]]}
+        # Mark the listed rows of run 2 as OOM at the 6 GiB cap.
+        for path in glob.glob(os.path.join(run2, "artifacts", "*", "*", "results.csv")):
+            rows = list(csv.DictReader(open(path)))
+            for r in rows:
+                if r["harness"] in cls.lists.get(r["config"], []):
+                    r.update(outcome="OOM", oom_source="CENSUS_RSS_CAP",
+                             cbmc_peak_rss_kib="6300000", verification_time_s="61.0")
+            with open(path, "w", newline="") as handle:
+                w = csv.DictWriter(handle, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerows(rows)
+        request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        request["run"]["census_retry"]["harnesses"] = cls.lists
+        request["run"]["census_retry"]["shard_size"] = 2
+        census.write_json(os.path.join(tree, "request.json"), request)
+        cls.request = request
+        prep = os.path.join(tree, "prep-retry")
+        for job in census.retry_plan(request["run"]["census_retry"]):
+            out = os.path.join(prep, job["id"])
+            rc = census.main(["prepare", "--config", job["config"], "--retry-shard",
+                              str(job["shard"]), "--request", os.path.join(tree, "request.json"),
+                              "--std", cls.std, "--out", out])
+            assert rc == 0
+            req = census.load_json(os.path.join(out, "request.json"))
+            inv = os.path.join(tree, "in", "ub-census-" + job["id"], job["id"])
+            cls.write_inv(inv, req)
+            # Like collect: each row carries its harness's standard partition.
+            rows = list(csv.DictReader(open(os.path.join(inv, "results.csv"))))
+            part = {h["harness"]: str(h["partition"]) for h in req["harnesses"]}
+            for r in rows:
+                r.update(partition=part[r["harness"]], jobs="1", rss_cap_kib="13631488",
+                         shard=f"{req['shard']}/{req['shards']}", cbmc_peak_rss_kib="9000000")
+            with open(os.path.join(inv, "results.csv"), "w", newline="") as handle:
+                w = csv.DictWriter(handle, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerows(rows)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base)
+
+    aggregate = CrossRunAggregateTests.aggregate
+
+    def test_committed_request_retry(self):
+        req = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        retry = req["run"]["census_retry"]
+        self.assertEqual((retry["base_run_id"], retry["outcomes"], retry["resources"],
+                          retry["shard_size"]),
+                         (self.RUN2, ["OOM_CAP", "OOM_GUARD", "TIMEOUT"],
+                          {"jobs": 1, "rss_cap_kib": 13631488,
+                           "memguard_min_available_kib": 1048576}, 6))
+        self.assertEqual({c: len(n) for c, n in retry["harnesses"].items()}, {"U": 24, "U2": 71})
+        for names in retry["harnesses"].values():
+            self.assertEqual(names, [n for n in self.names if n in set(names)])
+        self.assertEqual(req["run"]["census_configs"], [])
+        self.assertEqual([(e["run_id"], e["head_sha"], e["conclusion"], e["run_attempt"],
+                           e["census_configs"], e["controls"], e["discover"])
+                          for e in req["reuse"]],
+                         [(46909974898, "906c3338a436c290a76f393fc174476a06310174", "failure",
+                           1, ["V0", "V1", "V2"], ["pin", "v1", "v2", "u2"], True),
+                          (self.RUN2, self.HEAD2, "success", 1, ["U", "U2"], [], False)])
+        plan = census.retry_plan(retry)
+        self.assertEqual([j["id"] for j in plan],
+                         [f"U-r{k}" for k in range(1, 5)] + [f"U2-r{k}" for k in range(1, 13)])
+        self.assertLessEqual(max(len(j["harnesses"]) for j in plan), 6)
+        for config, names in retry["harnesses"].items():
+            got = [h for j in plan if j["config"] == config for h in j["harnesses"]]
+            self.assertEqual(sorted(got), sorted(names))
+        outputs = census.gate_outputs(dict(req, go=True), census.load_configs(),
+                                      census.load_harnesses())
+        matrix = json.loads(outputs["census_matrix"])["include"]
+        self.assertEqual((outputs["census_count"], outputs["controls"], outputs["discover"],
+                          outputs["reuse_runs"]),
+                         ("16", "[]", "false", "[46909974898, 46932516397]"))
+        self.assertEqual({(m["mode"], m["partition"]) for m in matrix}, {("retry", 0)})
+
+    def test_prepare_retry(self):
+        out = os.path.join(self.base, "prep-one")
+        rc = census.main(["prepare", "--config", "U2", "--retry-shard", "3", "--request",
+                          os.path.join(HERE, "RUN-REQUEST.json"), "--std", self.std,
+                          "--out", out])
+        self.assertEqual(rc, 0)
+        req = census.load_json(os.path.join(out, "request.json"))
+        job = [j for j in census.retry_plan(census.load_json(os.path.join(
+            HERE, "RUN-REQUEST.json"))["run"]["census_retry"]) if j["id"] == "U2-r3"][0]
+        self.assertEqual((req["invocation"], req["shard"], req["shards"], req["jobs"],
+                          req["rss_cap_kib"], req["memguard_min_available_kib"]),
+                         ("U2-r3", 3, 12, 1, 13631488, 1048576))
+        self.assertEqual(req["retry"], {"base_run_id": self.RUN2,
+                                        "outcomes": ["OOM_CAP", "OOM_GUARD", "TIMEOUT"],
+                                        "shard_size": 6})
+        self.assertEqual([h["harness"] for h in req["harnesses"]], job["harnesses"])
+        positions = census.census_positions(census.load_harnesses(), 4)
+        self.assertEqual([h["partition"] for h in req["harnesses"]],
+                         [positions[h][0] for h in job["harnesses"]])
+        args = req["kani_args"]
+        self.assertIn("--jobs=1", args)
+        self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "--harness"],
+                         job["harnesses"])
+        self.assertEqual(args[args.index("--harness-timeout") + 1], "600s")
+        self.assertEqual(open(os.path.join(out, "kani-version.toml")).read(),
+                         '[kani]\ncommit = "b66a0ebef349d092f381c4f5a1048c6e3641e242"\n')
+        self.assertEqual(census.main(["prepare", "--config", "U2", "--retry-shard", "13",
+                                      "--request", os.path.join(HERE, "RUN-REQUEST.json"),
+                                      "--std", self.std, "--out", out]), 2)
+        self.assertEqual(census.main(["prepare", "--config", "V1", "--retry-shard", "1",
+                                      "--request", os.path.join(HERE, "RUN-REQUEST.json"),
+                                      "--std", self.std, "--out", out]), 2)
+
+    def test_retry_request_checks(self):
+        configs = census.load_configs()
+        good = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        self.assertEqual(census.check_selection(good, configs), [])
+
+        def broken(mutate):
+            req = json.loads(json.dumps(good))
+            mutate(req["run"]["census_retry"], req)
+            return census.check_selection(req, configs)
+        cases = [
+            (lambda r, q: r.update(base_run_id=46909974898), "U is not a census config"),
+            (lambda r, q: r.update(base_run_id=5), "is not a reused run"),
+            (lambda r, q: r.update(outcomes=["VERIFIED"]), "outcomes must be"),
+            (lambda r, q: r.update(outcomes=[]), "outcomes must be"),
+            (lambda r, q: r["resources"].update(jobs=2), "exceeds runner_cap_budget_kib"),
+            (lambda r, q: r["resources"].update(jobs=0), "integer jobs >= 1"),
+            (lambda r, q: r["resources"].pop("memguard_min_available_kib"), "integer jobs"),
+            (lambda r, q: r.update(shard_size=0), "shard_size must be"),
+            (lambda r, q: r["harnesses"]["U"].append(r["harnesses"]["U"][0]),
+             "U lists a harness twice"),
+            (lambda r, q: r["harnesses"]["U2"].append("x::y"), "outside harnesses.tsv"),
+            (lambda r, q: r["harnesses"].update(W=["x"]), "unknown config W"),
+            (lambda r, q: r["harnesses"].update(U=[]), "non-empty harness list"),
+            (lambda r, q: r.pop("outcomes"), "outcomes missing"),
+            (lambda r, q: q["run"]["census_configs"].append("U"), "U already taken"),
+        ]
+        for mutate, needle in cases:
+            problems = broken(mutate)
+            self.assertTrue(any(needle in p for p in problems), (needle, problems))
+
+    def test_aggregate_replaces_listed_rows(self):
+        rc, meta, rows, md = self.aggregate()
+        self.assertEqual(rc, 0, meta["identity_problems"])
+        self.assertTrue(meta["cross_run_ok"])
+        self.assertEqual(meta["retry"]["replaced"], {"U": 3, "U2": 2})
+        self.assertEqual(meta["coverage"], {c: 247 for c in ("U", "V0", "V1", "V2", "U2")})
+        census_rows = [r for r in rows if r["partition"] != "0"]
+        for config in ("U", "U2", "V0", "V1", "V2"):
+            sel = [r for r in census_rows if r["config"] == config]
+            self.assertEqual(sorted(r["harness"] for r in sel), self.names, config)
+            self.assertEqual({r["identity_ok"] for r in sel}, {"true"}, config)
+        positions = census.census_positions(census.load_harnesses(), 4)
+        for config, names in self.lists.items():
+            for name in names:
+                (r,) = [r for r in census_rows if (r["config"], r["harness"]) == (config, name)]
+                self.assertEqual((r["outcome"], r["source"], r["jobs"], r["rss_cap_kib"],
+                                  r["partition"], r["prev_outcome"], r["prev_source"],
+                                  r["prev_rss_cap_kib"], r["prev_jobs"],
+                                  r["prev_cbmc_peak_rss_kib"]),
+                                 ("VERIFIED", "run 99", "1", "13631488",
+                                  str(positions[name][0]), "OOM_CAP", f"run {self.RUN2}",
+                                  "6291456", "2", "6300000"))
+                self.assertTrue(r["invocation"].startswith(f"{config}-r"))
+        others = [r for r in census_rows if r["config"] in ("U", "U2")
+                  and r["harness"] not in self.lists[r["config"]]]
+        self.assertEqual({(r["source"], r["prev_outcome"]) for r in others},
+                         {(f"run {self.RUN2}", "")})
+        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", md)
+        self.assertIn("| U retry | run 99 | 2 | 1 | 13.0 | 2 (retry) | 1048576 |", md)
+        self.assertIn("## Retried rows", md)
+        self.assertIn("| OOM_CAP | 2 / 6.0 | 6.0 | 61.0 | VERIFIED | 8.6 | 1.0 |", md)
+
+    def test_retry_problems(self):
+        run2 = os.path.join("reuse", str(self.RUN2), "artifacts")
+        listed = self.lists["U"][0]
+
+        def base_verified(tree):
+            for path in glob.glob(os.path.join(tree, run2, "*", "*", "results.csv")):
+                rows = list(csv.DictReader(open(path)))
+                for r in rows:
+                    if (r["config"], r["harness"]) == ("U", listed):
+                        r.update(outcome="VERIFIED", oom_source="")
+                with open(path, "w", newline="") as handle:
+                    w = csv.DictWriter(handle, fieldnames=list(rows[0]))
+                    w.writeheader()
+                    w.writerows(rows)
+        rc, meta, rows, _ = self.aggregate(base_verified)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("was VERIFIED" in p for p in meta["identity_problems"]))
+        (r,) = [r for r in rows if (r["config"], r["harness"]) == ("U", listed)]
+        self.assertEqual((r["source"], r["outcome"]), (f"run {self.RUN2}", "VERIFIED"))
+
+        def wrong_cap(tree):
+            path = os.path.join(tree, "in", "ub-census-U-r1", "U-r1", "request.json")
+            doc = census.load_json(path)
+            doc["rss_cap_kib"] = 6291456
+            census.write_json(path, doc)
+        rc, meta, rows, md = self.aggregate(wrong_cap)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("rss_cap_kib 6291456 != 13631488" in p
+                            for p in meta["identity_problems"]))
+        # The failed retry invocation does not replace anything: its base rows stay.
+        u_r1 = [h for h in self.lists["U"][::2]]
+        for name in u_r1:
+            (r,) = [r for r in rows if (r["config"], r["harness"]) == ("U", name)]
+            self.assertEqual((r["source"], r["outcome"]), (f"run {self.RUN2}", "OOM"))
+        self.assertIn("retry: no counted result for U", md)
+
+        def missing(tree):
+            shutil.rmtree(os.path.join(tree, "in", "ub-census-U2-r1"))
+        rc, meta, rows, md = self.aggregate(missing)
+        self.assertEqual(rc, 0, meta["identity_problems"])
+        # U2-r1 holds both U2 rows (shard size 2): they keep their run 2 rows.
+        self.assertEqual(meta["retry"]["replaced"], {"U": 3, "U2": 0})
+        for name in self.lists["U2"]:
+            self.assertIn(f"retry: no counted result for U2 {name}; its run {self.RUN2} row "
+                          "stays", md)
+            (r,) = [r for r in rows if (r["config"], r["harness"]) == ("U2", name)]
+            self.assertEqual((r["source"], r["outcome"], r["prev_outcome"]),
+                             (f"run {self.RUN2}", "OOM", ""))
 
 
 FAKE_CBMC = """#!/usr/bin/python3 -I
@@ -1414,6 +1666,42 @@ class WorkflowSelectionTests(unittest.TestCase):
                      '--run-id "$GITHUB_RUN_ID"'):
             self.assertIn(flag, run)
         self.assertEqual(steps["Upload summary"]["if"], "always()")
+
+    def test_prepare_step_runs_both_modes(self):
+        """The prepare step's if/else, with the matrix entries the gate writes, prepares the
+        invocation the matrix id names, in census and in retry mode."""
+        import yaml
+        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows",
+                               "ch8-ub-census.yml")) as handle:
+            wf = yaml.safe_load(handle)
+        step = {st["name"]: st for st in wf["jobs"]["census"]["steps"]}["Prepare the invocation"]
+        script = step["run"]
+        block = script[script.index("if [[ "):script.index("\nfi\n") + 4]
+        configs, rows = census.load_configs(), census.load_harnesses()
+        request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        retry_matrix = json.loads(census.gate_outputs(request, configs, rows)
+                                  ["census_matrix"])["include"]
+        old = dict(request, run={"census_configs": ["U"], "controls": [], "discover": False})
+        census_matrix = json.loads(census.gate_outputs(old, configs, rows)
+                                   ["census_matrix"])["include"]
+        base = tempfile.mkdtemp()
+        try:
+            fake_std(os.path.join(base, "head"))
+            os.symlink(os.path.dirname(HERE), os.path.join(base, "ctl"))
+            for entry in (retry_matrix[6], census_matrix[0]):
+                text = block
+                for key, value in entry.items():
+                    text = text.replace("${{ matrix.%s }}" % key, str(value))
+                self.assertNotIn("${{", text)
+                out = os.path.join(base, entry["id"])
+                subprocess.run(["bash", "-euo", "pipefail", "-c", text], cwd=base, check=True,
+                               env=dict(os.environ, out=out), capture_output=True)
+                req = census.load_json(os.path.join(out, "request.json"))
+                self.assertEqual(req["invocation"], entry["id"])
+                self.assertEqual(req["jobs"], 1 if entry["mode"] == "retry" else 2)
+            self.assertEqual(retry_matrix[6]["id"], "U2-r3")
+        finally:
+            shutil.rmtree(base)
 
 
 class Fix2Tests(unittest.TestCase):

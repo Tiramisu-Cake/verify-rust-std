@@ -3,6 +3,8 @@
 # changes ch8-ub-census/RUN-REQUEST.json and the gate accepts it. RUN-REQUEST.json names
 # explicitly which census configs, control jobs and discovery this run executes ("run") and
 # which come from earlier runs of this workflow ("reuse"); the jobs not named do not start.
+# "run.census_retry" reruns an explicit list of rows of one reused run with resources of its
+# own (jobs <config>-r<k>); the aggregate replaces exactly those rows.
 # Every Kani invocation goes through the organizers' scripts/run-kani.sh; see
 # ch8-ub-census/run-invocation.sh.
 name: CH8 UB census
@@ -114,7 +116,8 @@ jobs:
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      # {config, partition, shard, id} for each selected config, partition and shard.
+      # {config, partition, shard, id, mode} for each selected config, partition and shard
+      # (mode census), or for each shard of a retry list (mode retry, partition 0).
       matrix: ${{ fromJSON(needs.gate.outputs.census_matrix) }}
     steps:
       - name: Remove unnecessary software to free up disk space
@@ -139,9 +142,15 @@ jobs:
           out="$RUNNER_TEMP/census/${{ matrix.id }}"
           mkdir -p "$out"
           python3 -I ctl/ch8-ub-census/census.py std-identity --std head --kind census --out "$out"
-          python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
-            --partition "${{ matrix.partition }}" --shard "${{ matrix.shard }}" --std head \
-            --out "$out"
+          if [[ "${{ matrix.mode }}" == retry ]]; then
+            python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
+              --retry-shard "${{ matrix.shard }}" \
+              --request ctl/ch8-ub-census/RUN-REQUEST.json --std head --out "$out"
+          else
+            python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
+              --partition "${{ matrix.partition }}" --shard "${{ matrix.shard }}" --std head \
+              --out "$out"
+          fi
           test "$(jq -r .invocation "$out/request.json")" = "${{ matrix.id }}"
           { nproc; free -m; df -h /; uname -a; echo "ImageVersion=$ImageVersion"; } > "$out/runner.txt"
           mkdir -p "$RUNNER_TEMP/shim"
