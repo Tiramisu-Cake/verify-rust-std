@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка предложена ниже). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39`, workflow `6c9edda4de`, локальный trigger `faa001056c`. Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` для `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (FIX1 после ревью GO_WITH_NITS, [раздел](#fix1-после-ревью-go_with_nits)) · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка предложена ниже). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62`, локальный trigger `f125aad5c6` (прежний `faa001056c` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` для `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -15,9 +15,10 @@ Cargo, rustc, Kani и CBMC локально не запускались. Push, d
 | Std кандидат (census) | `791b83df97499363218aac418cc6055f3856a812` | `ee5ae2e4d5d2166943cb3b50957faad7e2b4a7b6` | `7c81693d8c` + `f94155ef29`, без изменений |
 | Std overlay контролей **M** | `0c101b2d3974ae57b4a3005d22c51a06b6ca09e8` | `21a67bba2bd13b2e9ee0f2517db7b7143c559b96` | `791b83df97`; `M smallsort.rs` (+5 строк, `#[cfg(kani)] mod ub_census;`), `A smallsort/ub_census.rs` |
 | Workflow и инструменты **W** | `6c9edda4de3ee9ffe8c928f26378c78ff6e5a1d5` | `51187e7d04bdedb54a6be1c7bbed950afbeacbde` | M; только `.github/workflows/ch8-ub-census.yml` и `ch8-ub-census/` |
-| Trigger **T**, локально | `faa001056c4ca50267921282a3d2889035dc1ed2` | `88f66648654441d806d15aa56078c689d99f2464` | W; только `RUN-REQUEST.json`: `go` false→true, `attempt` 0→1. Без `[skip ci]` |
+| Workflow FIX1 **W1** | `8ab8ab9c62430a5cc03b5a0a2921e8abbaf14993` | `88d9b47d86c26337905b277a6f75ba9a0c82873f` | W; только `ch8-ub-census.yml` и `ch8-ub-census/`, голова ветки |
+| Trigger **T**, локально | `f125aad5c6830d3336bab8a79cdc348d8815942a` | `77ac3a5205e1aaf683228707c4f57356b158c2a6` | W1; только `RUN-REQUEST.json`: `go` false→true, `attempt` 0→1. Без `[skip ci]` |
 | Kani pin (U, V0, A) | `87c87010eda7797d7fa14033ca68bcbe17184a63` | `dc193aee93e8b6f2764ae49705337d62e5611540` | upstream, из `tool_config/kani-version.toml` кандидата |
-| Kani **V1** | `4caf097d845ae8b859a18c4327b3694efd6f743a` | `082872b48f061601c75aa8576963ee563b2198dd` | `8c6dba5935`; только `rust-toolchain.toml` = blob `7f0da183ec` из `87c87010ed`. Тот же кандидат, что в FIX7 `45916547252` |
+| Kani **V1** | `4caf097d845ae8b859a18c4327b3694efd6f743a` | `082872b48f061601c75aa8576963ee563b2198dd` | `8c6dba5935`; только `rust-toolchain.toml` = blob `7f0da183ec` из `87c87010ed`. Тот же кандидат, что в FIX7 `45916547252`. Относительно пина: kani5205 (valid-value checks), cargo update `9d3e7a9b27` (`Cargo.lock`) и macOS-правки kissat (`build-bundle/action.yml`, `install_kissat.sh`); исходники compiler/driver/library = пин + kani5205 |
 | Kani **V2** | `59ef3a579c279b60b43831ad1095fd29b80087f6` | `653c48f2c1f89b537bb7175fb40271185f9924c7` | octopus: V1, kani5234 head `31edb353c5`, kani5235 head `3920b8659d` |
 | Kani **U2** | `b66a0ebef349d092f381c4f5a1048c6e3641e242` | `1a7ae86bee3fa4100b3e1d3c70611ee36d0f8d4a` | kani5196 head `1c6e63b1f7` (tree `724e184dc3`); только `rust-toolchain.toml` = тот же blob `7f0da183ec` |
 
@@ -30,7 +31,7 @@ Cargo, rustc, Kani и CBMC локально не запускались. Push, d
 
 - **Тот же скрипт, что у организаторов.** `run-kani.sh` уже умеет брать другой Kani через свои переменные `KANI_TOML_FILE` и `KANI_REPO_URL`. Для V1/V2/U2 workflow пишет TOML с `commit = <SHA>` и указывает репозиторий `https://github.com/Tiramisu-Cake/kani.git`. Скрипт сам делает `git fetch --depth 1 origin <SHA>`, submodules и `cargo build-dev --release`. Для пина берётся штатный TOML кандидата, `prepare` сверяет его с `87c87010ed` тем же grep, что и скрипт. Bundles и импорт не нужны: коммиты доступны по SHA из веток форка. После сборки job сверяет `kani_build` HEAD и tree с ожидаемыми, а `kani_commit` в export — с тем же SHA.
 - **Без `WORKER_*`.** В этом режиме `run-kani.sh` выполняет одну команду, и наш явный список `--harness … --exact` попадает в неё через `--kani-args`. Порядок токенов совпадает с его партиционным режимом. Census-дополнения стоят в конце (см. argv).
-- **Push-trigger, а не `workflow_dispatch`.** Dispatch нового workflow требует файла в default branch, а fork main не трогаем. Прецедент — `array-select-repro.yml`. Workflow слушает push только этой ветки и только по пути `ch8-ub-census/RUN-REQUEST.json`. Job `gate` дополнительно требует `go: true`, точный ref и SHA-256 семи входов, включая сам workflow. Первый push W несёт `[skip ci]` и ничего не запускает. Второй push T меняет один файл, под фильтры остальных workflow дерева он не попадает (проверено по `on.push` всех 15 файлов). `kani.yml` форка остаётся выключенным, main не синхронизируется.
+- **Только push-trigger.** `workflow_dispatch` в FIX1 убран: dispatch нового workflow требует файла в default branch, а fork main не трогаем. Прецедент — `array-select-repro.yml`. Workflow слушает push только этой ветки и только по пути `ch8-ub-census/RUN-REQUEST.json`. Job `gate` дополнительно требует `go: true`, точный ref и SHA-256 семи входов, включая сам workflow. Первый push ветки — обязательно W1 с `[skip ci]`: для новой ветки фильтры путей не защищают, без `[skip ci]` стартовали бы `esbmc.yml`, `rustc.yml`, `verifast*.yml` (`library/**`). Второй push T меняет один файл, под фильтры остальных workflow дерева он не попадает (проверено по `on.push` всех 15 файлов). `kani.yml` форка остаётся выключенным, main не синхронизируется.
 - **Структурированный результат.** Kani на всех четырёх ревизиях умеет `-Z export-json --export-json`: исход (`COMPLETED`/`TIMEOUT`/`OUT_OF_MEMORY`/`CRASHED`), упавшие свойства с id, классом, описанием, файлом и строкой, VT. Export пишется в конце вызова. На случай обрыва добавлен `--output-into-files`: Regular-вывод каждого harness сразу ложится в файл, и `collect` разбирает его как запасной источник (`result_source=OUTPUT_FILE`).
 - **Пик RSS по harness.** kani-driver запускает `cbmc` по PATH, поэтому первым в PATH стоит shim [`cbmc_wrap.py`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/cbmc_wrap.py). Он форкает настоящий CBMC и ничего не пишет в stdout. Пик — `ru_maxrss` из `wait4`. По превышении cap shim убивает CBMC и выходит с 137, Kani видит `OUT_OF_MEMORY`, CSV — `oom_source=CENSUS_RSS_CAP`. При таймауте Kani убивает shim, CBMC умирает через `PR_SET_PDEATHSIG`. Тогда пик — нижняя граница по heartbeat VmHWM (`rss_source=BEAT_LOWER_BOUND`). Сопоставление goto-файла с harness идёт по `*.kani-metadata.json`.
 
@@ -70,7 +71,7 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 
 ## Workflow и лимиты
 
-[`ch8-ub-census.yml`](/root/verify-rust-std-ub-census-20261202/.github/workflows/ch8-ub-census.yml), SHA-256 `aa98e64c…21b7`. `concurrency: ch8-ub-census` без отмены.
+[`ch8-ub-census.yml`](/root/verify-rust-std-ub-census-20261202/.github/workflows/ch8-ub-census.yml), SHA-256 `b9c716aa…d69e` (FIX1). `concurrency: ch8-ub-census` без отмены.
 
 | Job | Matrix | Лимит job / основного шага | Что делает |
 | --- | --- | --- | --- |
@@ -80,8 +81,8 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 | `controls` | pin, v1, v2, u2 | 240 / 220 мин | checkout M (depth 2), identity с дельтой к `791b83df97`, вызовы OFF/ON по очереди, Kani собирается один раз |
 | `aggregate` | — | 15 мин | download `ub-census-*`, `census.py aggregate`, `SUMMARY.md` в step summary |
 
-- Раннер — стандартный `ubuntu-24.04`: 4 vCPU и 16 GiB, диск освобождается как в `kani.yml`. `--jobs=2`, как `KANI_JOBS=2` у A. Cap RSS одного процесса CBMC — **6 GiB** (`6291456` KiB): research cap, при двух параллельных CBMC до 12 GiB, около 2 GiB резерва. Таймаут harness 600 с. Шаги collect и upload — `if: always()`, они укладываются в запас между шагом и job.
-- Job `census` падает при нарушении идентичности (std или Kani), отсутствии export или любом `NOT_RUN`. FAILED/UNSUPPORTED/TIMEOUT/OOM — это данные, job из-за них не падает. Грязные tracked-файлы в `kani_build` и `kani_commit_dirty` идут в `warnings`.
+- Раннер — стандартный `ubuntu-24.04`: 4 vCPU и 16 GiB, диск освобождается как в `kani.yml`. `--jobs=2`, как `KANI_JOBS=2` у A. Cap RSS одного процесса CBMC — **13 GiB** (`13631488` KiB, FIX1; было 6 GiB): только защита раннера от гибели, ниже его 16 GiB. У организаторов капа нет, поэтому `OOM` от капа (`oom_source=CENSUS_RSS_CAP`) в `SUMMARY.md` идёт отдельным столбцом `OOM_CAP`, а не вместе с `OOM_OTHER`. Таймаут harness 600 с. Шаги collect и upload — `if: always()`, они укладываются в запас между шагом и job.
+- Job `census` падает при нарушении идентичности (std, Kani, флаги в export), отсутствии export или любом `NOT_RUN`. FAILED/UNSUPPORTED/TIMEOUT/OOM — это данные, job из-за них не падает. Грязные tracked-файлы в `kani_build` и `kani_commit_dirty` идут в `warnings`.
 - Артефакты (30 дней): по job `ub-census-<cfg>-p<k>` и `ub-census-controls-<kani>`. В них `request.json`, `invocation.txt` (argv, `KANI_*`, PATH), `std.json`, `kani.json` (HEAD/tree/toolchain/cbmc), `export.json`, `result_output_dir/`, `cbmc-rss.jsonl`, `run-kani.stamped.log` (эпоха на каждой строке: сборка, компиляция, верификация), `memavailable.tsv` (каждые 5 с), `runner.txt`, `results.csv`, `summary.json`. Плюс `ub-census-discover` и `ub-census-summary`.
 
 ## Контроли «флаг ловит, где работает»
@@ -110,13 +111,13 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 
 ## Формат CSV
 
-`results.csv` на вызов и общий `ub-census.csv` в `ub-census-summary`. Общий файл добавляет `std_partition` (из discovery), а также `a_outcome` и `a_verification_time_s` (если передан `--baseline-a`).
+`results.csv` на вызов и общий `ub-census.csv` в `ub-census-summary`. Общий файл добавляет `identity_ok` (`true` / `false` / `n/a` для строки, достроенной из-за отсутствующего артефакта), `std_partition` (из discovery), а также `a_outcome` и `a_verification_time_s` (если передан `--baseline-a`).
 
 | Колонка | Смысл |
 | --- | --- |
 | `config`, `invocation`, `kani`, `kani_commit`, `flags`, `std_commit`, `partition` | идентичность; у контролей `partition=0` |
 | `harness`, `kind` | полное имя и `standard-harnesses` / `contract-harnesses` |
-| `outcome` | `VERIFIED` = COMPLETED/SUCCESS. `FAILED`: есть упавшая проверка не класса `unsupported_construct`. `UNSUPPORTED`: все упавшие проверки этого класса. `TIMEOUT`. `OOM`. `CRASH`: CBMC завершился аварийно или без результатов. `NOT_RUN`: нет ни в export, ни в output-файле, например при ошибке компиляции или сборки Kani |
+| `outcome` | `VERIFIED` = COMPLETED/SUCCESS. `FAILED`: есть упавшая проверка не класса `unsupported_construct`. `UNSUPPORTED`: все упавшие проверки этого класса. `FAILED_NO_CHECK` (FIX1): вердикт FAILURE без единой упавшей проверки, в описании `failure_kind` и число undetermined/error/unknown. `TIMEOUT`. `OOM` (в сводке — `OOM_CAP` / `OOM_OTHER`). `CRASH`: CBMC завершился аварийно или без результатов, в том числе «CBMC failed with status N» и «did not finish reporting» из output-файла. `NOT_RUN`: нет ни в export, ни в output-файле, например при ошибке компиляции или сборки Kani |
 | `failed_id`, `failed_class`, `failed_description`, `failed_location` | первая упавшая проверка в порядке Kani, приоритет у не-unsupported; описание до 400 символов; `файл:строка` |
 | `n_failed`, `n_failed_unsupported`, `unsupported_failed_ids` | число упавших и сколько из них unsupported |
 | `n_properties`, `covers_total`, `covers_satisfied` | для оценки вакуумности: unsupported-проверка — assert+assume(false), за ней путь отсекается |
@@ -154,7 +155,7 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 - **YAML.** PyYAML разобрал workflow без дублей ключей: 5 jobs, триггеры как задуманы. Все 19 shell-блоков прошли `bash -n` после подстановки выражений `${{ }}`. `bash -n run-invocation.sh` — OK.
 - **`git diff --check`** чист для M и W (`--cached` перед коммитом).
 - **rustfmt** `nightly-2026-11-19` (`1.12.0-nightly 65ce8611fe`), `--edition 2024 --config skip_children=true,reorder_modules=false,use_small_heuristics=Max`: `ub_census.rs` и `smallsort.rs` — OK.
-- **Синтетика.** [`test_census.py`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/test_census.py), 23 теста — OK. Покрыто:
+- **Синтетика.** [`test_census.py`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/test_census.py), 27 тестов — OK после FIX1 (23 до него). Покрыто:
   - партиции покрывают 247 ровно один раз в каждой конфигурации;
   - точный argv и TOML, который читает grep/sed `run-kani.sh`; отказ при чужом пине;
   - вызовы контролей и строки маркеров;
@@ -174,29 +175,49 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 
 | Вход gate | SHA-256 |
 | --- | --- |
-| `configs.json` | `91712d4416650e6c8eb75bbffc0a8a6203fc4c2e2d2b382302bae862fa0639bd` |
+| `configs.json` | `6eebb23d9db95e53601d8bf6d38f5dcec66dc9ab3fc4888696fcb9aa41e33c3a` |
 | `harnesses.tsv` | `407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f` |
 | `known-issues.json` | `ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e` |
-| `census.py` | `fb8c482071dd9bb0f9fa7576ddfed49ea3842338a91cb5912401f8e49c3c92a2` |
+| `census.py` | `90e08e202c71d124973d426f72cc98a3f25720d33393e5463804aa619608578b` |
 | `cbmc_wrap.py` | `dcf1875c81662f73248e3ef99611be2f1b8a508da446b2fe2912d38f8051eb50` |
-| `run-invocation.sh` | `382b957d7f30a7279cac180d6aa4e0c251d7ec70853aa28fcba7645f55526286` |
-| `.github/workflows/ch8-ub-census.yml` | `aa98e64c8d2d6c3111ebcd3dd61bc082c35e5e3c411803c8bbf02bf0374021b7` |
+| `run-invocation.sh` | `c7e9446606ec7f7165c60b83e3ee9aec222be7905ab2ae692f0f46e41494752e` |
+| `.github/workflows/ch8-ub-census.yml` | `b9c716aab5e59161ceb7b3482da96f174d931f7679919f5c62448b87986fd69e` |
 
 ## Порядок запуска для координатора (после ревью и GO)
 
-1. Сверить голову kani5196: `gh api repos/model-checking/kani/pulls/5196 --jq .head.sha` должен вернуть `1c6e63b1f786612b7302df6c94abe5248906de12`. Если голова сдвинулась, U2 пересобрать на новой голове:
+1. Сверить головы трёх PR (`gh api repos/model-checking/kani/pulls/<N> --jq .head.sha`): 5196 → `1c6e63b1f786612b7302df6c94abe5248906de12`, 5234 → `31edb353c5bbc5b04f7db478a172d360e7f74a50`, 5235 → `3920b8659de4a1e54a3542636b1ebddbbba40951`. На 2026-12-02 14:48Z все три совпадают. Если сдвинулась 5234 или 5235 — пересобрать V2 octopus-merge на новых головах и обновить `kani.v2`. Если сдвинулась 5196, U2 пересобрать на новой голове:
    - один коммит с blob `7f0da183ec` в `rust-toolchain.toml`;
-   - обновить `kani.u2` в `configs.json` и `inputs_sha256`, пересоздать W и T;
+   - обновить `kani.u2` в `configs.json` и `inputs_sha256`, добавить коммит поверх W1 и пересоздать T;
    - сверить, что дельта новой головы к `8c6dba5935`-базе не трогает `Cargo.lock`/toolchain; иначе U2 пропускается.
 2. Push трёх Kani-веток в `https://github.com/Tiramisu-Cake/kani.git` из [Kani worktree](/root/kani-ub-census-tool-20261202): `ch8-ub-census/v1` → `4caf097d84`, `ch8-ub-census/v2` → `59ef3a579c`, `ch8-ub-census/u2` → `b66a0ebef3`. У всех голов `[skip ci]`, имена не попадают под `uninit-ci/**`.
-3. Push W: `6c9edda4de` → `refs/heads/ci/ch8-ub-census-20261202` в `Tiramisu-Cake/verify-rust-std`. `[skip ci]`, ни один workflow не стартует.
-4. Push T: `faa001056c` → та же ветка. Стартует один run `CH8 UB census`, Actions variables не нужны.
+3. **Первый push ветки — W1**: `8ab8ab9c62` → `refs/heads/ci/ch8-ub-census-20261202` в `Tiramisu-Cake/verify-rust-std`. У головы `[skip ci]`, ни один workflow не стартует. Не пушить ветку сразу с T: для новой ветки сработали бы `esbmc`/`rustc`/`verifast`.
+4. Push T: `f125aad5c6` → та же ветка (fast-forward от W1). Стартует один run `CH8 UB census`, Actions variables не нужны.
 5. Опрос не чаще раза в 10 мин. При «repository invocation blocked» — стоп и сообщение владельцу (прецедент 2026-11-12). Повтор — новый T с `attempt: 2` и `go: true`, без изменения входов.
 6. После run: скачать `ub-census-summary`, построить `a.tsv` из `46888811073` и пересчитать `aggregate --baseline-a` локально. Затем ручной разбор не-VERIFIED по правилу выше.
 
 Предлагаемая строка ledger:
 
-> | `<дата>` | SmallSort UB census for verify-rust-std 733: 247 harnesses × U, V0, V1, V2, U2 (4 partitions each) through run-kani.sh, mutant controls on pin/V1/V2/U2, pin discovery | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261202, std 791b83df97 (census) and overlay 0c101b2d39 (controls), workflow commit 6c9edda4de, trigger faa001056c; Kani pin 87c87010ed, V1 4caf097d84, V2 59ef3a579c, U2 b66a0ebef3 (branches ch8-ub-census/* in Tiramisu-Cake/kani); task g0 bec86834c0; review …; GO … | ch8-ub-census.yml … | RESERVED |
+> | `<дата>` | SmallSort UB census for verify-rust-std 733: 247 harnesses × U, V0, V1, V2, U2 (4 partitions each) through run-kani.sh, mutant controls on pin/V1/V2/U2, pin discovery | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261202, std 791b83df97 (census) and overlay 0c101b2d39 (controls), workflow commit 6c9edda4de, workflow fix 8ab8ab9c62, trigger f125aad5c6; Kani pin 87c87010ed, V1 4caf097d84, V2 59ef3a579c, U2 b66a0ebef3 (branches ch8-ub-census/* in Tiramisu-Cake/kani); task g0 bec86834c0; review …; GO … | ch8-ub-census.yml … | RESERVED |
+
+## FIX1 после ревью GO_WITH_NITS
+
+M не менялся. Поверх W — коммит W1 `8ab8ab9c62` (только `ch8-ub-census/` и workflow), T пересоздан как `f125aad5c6` на W1. Gate на T: 0; на W1 (`go=false`) и чужом ref: 1.
+
+1. **Результаты при обрыве шага.** `run-invocation.sh` до запуска делает `<std>/result_output_dir` симлинком на `<out>/result_output_dir`. Kani пишет Regular-вывод каждого harness сразу в каталог вызова, который загружается `if: always()`. После штатного завершения симлинк снимается. `collect --kani-dir head/kani_build` читает HEAD/tree Kani напрямую, если `kani.json` не успел появиться. В controls добавлен шаг `if: always()`, который собирает вызовы без `summary.json`. Сценарий 62 TIMEOUT × 600 с / 2 ≈ 310 мин + сборка теперь даёт результаты из output-файлов, а не сплошной `NOT_RUN`.
+2. **Резервный парсер и исходы.** «CBMC failed with status N» и «CBMC did not finish reporting its results (exit status N)» → `CRASH` с этим текстом. Вердикт FAILURE без упавшей проверки (из export с `failure_kind` или из output-файла) → `FAILED_NO_CHECK`.
+3. **Aggregate.** Для каждой из пяти конфигураций ожидаются все 247 имён `harnesses.tsv`. Недостающее — строка `NOT_RUN`, `result_source=MISSING_ARTIFACT`, с партицией по round-robin. Строки вызовов с `identity_ok=false` в счёт не идут: столбец `Excluded`, причина в «Invocation problems». Дубликаты (config, harness) отбрасываются с записью. 20 строк контролей (`partition=0`: pin 4+2+2, v1 2+2, v2 2+2, u2 2+2) считаются отдельно и в census-счёт не входят.
+4. **Кап.** 13 GiB вместо 6 GiB (только защита раннера). `OOM_CAP` и `OOM_OTHER` в сводке разделены.
+
+Ниты:
+- `workflow_dispatch` убран, остался только push-trigger;
+- порядок запуска явно требует первым пушем ветки W1 с `[skip ci]`;
+- перед T сверяются головы kani5196, kani5234, kani5235 (на 2026-12-02 14:48Z совпадают);
+- `collect` требует `kani_commit` в export, равный ожидаемому. По `enabled_unstable_features` он сверяет флаг класса: включён ровно запрошенный из `uninit-checks`/`valid-value-checks`, в OFF ни одного, и есть `export-json`. Ещё проверяются `harness_timeout_s == 600` и `--object-bits 12` в `configuration.cbmc_args`. Любое расхождение — `identity_ok=false`;
+- в таблицу контролей `SUMMARY.md` добавлены `Exactly one` и состояние identity;
+- формулировка V1 уточнена в таблице слоёв: относительно пина это kani5205 + cargo update `9d3e7a9b27` + macOS-правки kissat;
+- census-счёт фильтрует строки контролей.
+
+Новые тесты: проверки конфигурации export (5 случаев); `FAILED_NO_CHECK`; обрыв шага с чтением `kani_build`; CRASH-тексты и FAILURE без проверок в парсере; aggregate с достройкой 247 × 5, исключением по identity, раздельным OOM и одной строкой контроля; `run-invocation.sh`, убитый `SIGKILL` группы процессов посреди прогона, оставляет output-файл в каталоге вызова, и `collect` берёт его как `OUTPUT_FILE`. Повторены YAML (без дублей ключей, 20 shell-блоков `bash -n`), `bash -n run-invocation.sh`, `git diff --cached --check`.
 
 ## Риски и границы
 
