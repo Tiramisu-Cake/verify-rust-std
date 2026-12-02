@@ -1063,7 +1063,12 @@ class RetryTests(unittest.TestCase):
             (lambda r, q: r.update(base_run_id=5), "is not a reused run"),
             (lambda r, q: r.update(outcomes=["VERIFIED"]), "outcomes must be"),
             (lambda r, q: r.update(outcomes=[]), "outcomes must be"),
-            (lambda r, q: r["resources"].update(jobs=2), "exceeds runner_cap_budget_kib"),
+            (lambda r, q: r["resources"].update(jobs=2), "exceeds the runner cap budget"),
+            # 2 x 6.5 GiB = 13 GiB: allowed only for --jobs=1.
+            (lambda r, q: r["resources"].update(jobs=2, rss_cap_kib=6815744),
+             "budget for --jobs=2 (12582912 KiB)"),
+            (lambda r, q: r["resources"].update(rss_cap_kib=13631489),
+             "budget for --jobs=1 (13631488 KiB)"),
             (lambda r, q: r["resources"].update(jobs=0), "integer jobs >= 1"),
             (lambda r, q: r["resources"].pop("memguard_min_available_kib"), "integer jobs"),
             (lambda r, q: r.update(shard_size=0), "shard_size must be"),
@@ -1125,11 +1130,18 @@ class RetryTests(unittest.TestCase):
                     w = csv.DictWriter(handle, fieldnames=list(rows[0]))
                     w.writeheader()
                     w.writerows(rows)
-        rc, meta, rows, _ = self.aggregate(base_verified)
+        rc, meta, rows, md = self.aggregate(base_verified)
         self.assertEqual(rc, 1)
         self.assertTrue(any("was VERIFIED" in p for p in meta["identity_problems"]))
-        (r,) = [r for r in rows if (r["config"], r["harness"]) == ("U", listed)]
-        self.assertEqual((r["source"], r["outcome"]), (f"run {self.RUN2}", "VERIFIED"))
+        # The base row stays counted; the rejected retry row stays in the CSV as Excluded.
+        both = {r["source"]: r for r in rows if (r["config"], r["harness"]) == ("U", listed)}
+        self.assertEqual(set(both), {f"run {self.RUN2}", "run 99"})
+        self.assertEqual((both[f"run {self.RUN2}"]["outcome"],
+                          both[f"run {self.RUN2}"]["identity_ok"]), ("VERIFIED", "true"))
+        self.assertEqual(both["run 99"]["identity_ok"], "false")
+        self.assertTrue(both["run 99"]["retry_status"].startswith("excluded: retry: U "))
+        # 244 VERIFIED + lists[0] made VERIFIED in the base + lists[1], lists[2] replaced.
+        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", md)
 
         def wrong_cap(tree):
             path = os.path.join(tree, "in", "ub-census-U-r1", "U-r1", "request.json")
@@ -1140,12 +1152,45 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertTrue(any("rss_cap_kib 6291456 != 13631488" in p
                             for p in meta["identity_problems"]))
-        # The failed retry invocation does not replace anything: its base rows stay.
-        u_r1 = [h for h in self.lists["U"][::2]]
-        for name in u_r1:
-            (r,) = [r for r in rows if (r["config"], r["harness"]) == ("U", name)]
-            self.assertEqual((r["source"], r["outcome"]), (f"run {self.RUN2}", "OOM"))
+        # The failed retry invocation does not replace anything: its base rows stay counted,
+        # its own rows stay in the CSV as Excluded (U-r1 holds lists[0] and lists[2]).
+        for name in self.lists["U"][::2]:
+            both = {r["source"]: r for r in rows if (r["config"], r["harness"]) == ("U", name)}
+            self.assertEqual((both[f"run {self.RUN2}"]["outcome"],
+                              both[f"run {self.RUN2}"]["identity_ok"]), ("OOM", "true"))
+            self.assertEqual((both["run 99"]["identity_ok"], both["run 99"]["retry_status"]),
+                             ("false", "excluded: invocation U-r1 failed its identity checks"))
         self.assertIn("retry: no counted result for U", md)
+        self.assertIn("| U | pin | 245 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 |", md)
+
+        def not_run(tree):
+            # A retry job that measured nothing for one harness (compile failure, cut step,
+            # incomplete export): collect writes NOT_RUN with result_source NONE and the
+            # invocation keeps identity_ok (export problems do not count against identity).
+            path = os.path.join(tree, "in", "ub-census-U-r1", "U-r1", "results.csv")
+            rows_ = list(csv.DictReader(open(path)))
+            for r in rows_:
+                if r["harness"] == listed:
+                    r.update(outcome="NOT_RUN", result_source="NONE", verification_time_s="",
+                             cbmc_peak_rss_kib="",
+                             failed_description="no export.json (compile or job failure)")
+            with open(path, "w", newline="") as handle:
+                w = csv.DictWriter(handle, fieldnames=list(rows_[0]))
+                w.writeheader()
+                w.writerows(rows_)
+        rc, meta, rows, md = self.aggregate(not_run)
+        self.assertEqual(rc, 0, meta["identity_problems"])
+        self.assertEqual(meta["retry"]["replaced"], {"U": 2, "U2": 2})
+        (r,) = [r for r in rows if (r["config"], r["harness"]) == ("U", listed)]
+        self.assertEqual((r["source"], r["outcome"], r["oom_source"], r["prev_outcome"],
+                          r["retry_status"], r["identity_ok"]),
+                         (f"run {self.RUN2}", "OOM", "CENSUS_RSS_CAP", "", "", "true"))
+        self.assertIn(f"retry: U {listed} has no result in U-r1 (NOT_RUN: no export.json "
+                      f"(compile or job failure)); its run {self.RUN2} row stays", md)
+        self.assertIn("| U | pin | 246 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |", md)
+        # result_source NONE alone also means no result.
+        self.assertFalse(census.retry_has_result({"outcome": "TIMEOUT", "result_source": "NONE"}))
+        self.assertTrue(census.retry_has_result({"outcome": "OOM", "result_source": "EXPORT_JSON"}))
 
         def missing(tree):
             shutil.rmtree(os.path.join(tree, "in", "ub-census-U2-r1"))

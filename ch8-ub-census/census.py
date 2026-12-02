@@ -66,10 +66,17 @@ def load_configs(root=HERE):
         require(cfg["kani"] in configs["kani"], f"config {name}: unknown Kani {cfg['kani']}")
         require(cfg["flags"] and cfg["flags"][0] == "-Z", f"config {name}: flags must be -Z ...")
     census = configs["census"]
-    require(census["jobs"] * census["rss_cap_kib"] <= census["runner_cap_budget_kib"],
-            "jobs x rss_cap_kib exceeds runner_cap_budget_kib")
+    require(census["jobs"] * census["rss_cap_kib"] <= cap_budget(census, census["jobs"]),
+            "jobs x rss_cap_kib exceeds the runner cap budget for that --jobs")
     require(census["shards"] >= 1, "shards must be at least 1")
     return configs
+
+
+def cap_budget(census, jobs):
+    """Ceiling on jobs x rss_cap_kib for one invocation: runner_cap_budget_single_kib for one CBMC
+    at a time, runner_cap_budget_kib (smaller) when several run side by side and kani-driver and
+    goto-instrument also need room."""
+    return census["runner_cap_budget_single_kib"] if jobs == 1 else census["runner_cap_budget_kib"]
 
 
 def resources(census):
@@ -401,8 +408,10 @@ def check_retry(retry, request, configs, names):
             ints["jobs"] < 1 or ints["rss_cap_kib"] < 1:
         problems.append("census_retry: resources need integer jobs >= 1, rss_cap_kib >= 1 and "
                         "memguard_min_available_kib >= 0")
-    elif ints["jobs"] * ints["rss_cap_kib"] > configs["census"]["runner_cap_budget_kib"]:
-        problems.append("census_retry: jobs x rss_cap_kib exceeds runner_cap_budget_kib")
+    elif ints["jobs"] * ints["rss_cap_kib"] > cap_budget(configs["census"], ints["jobs"]):
+        problems.append(f"census_retry: jobs x rss_cap_kib exceeds the runner cap budget for "
+                        f"--jobs={ints['jobs']} ({cap_budget(configs['census'], ints['jobs'])} "
+                        "KiB)")
     size = retry["shard_size"]
     if not isinstance(size, int) or isinstance(size, bool) or size < 1:
         problems.append("census_retry: shard_size must be an integer >= 1")
@@ -1241,6 +1250,11 @@ def complete_census_rows(rows, summaries, configs, harness_rows, shards_by_confi
     for row in rows:
         key = (row.get("source", ""), row["invocation"])
         row["identity_ok"] = "true" if identity.get(key, False) else "false"
+        if row.get("_retry_rejected"):
+            # A rejected retry row: shown as Excluded next to the base row it did not replace.
+            row["identity_ok"] = "false"
+            out.append(row)
+            continue
         if row["partition"] != "0":
             key = (row["config"], row["harness"])
             if key in seen:
@@ -1412,50 +1426,80 @@ def retry_identity(inv, retry):
 
 
 PREV_FIELDS = ["prev_outcome", "prev_source", "prev_invocation", "prev_verification_time_s",
-               "prev_cbmc_peak_rss_kib", "prev_jobs", "prev_rss_cap_kib"]
+               "prev_cbmc_peak_rss_kib", "prev_jobs", "prev_rss_cap_kib", "retry_status"]
+
+
+def retry_has_result(row):
+    """A retry row measured something: not NOT_RUN, and its result came from the export or an
+    output file (collect writes NOT_RUN with result_source NONE for a harness of a retry job that
+    did not compile, was cut by the step timeout or is missing from an incomplete export)."""
+    return row.get("outcome") != "NOT_RUN" and row.get("result_source") != "NONE"
 
 
 def apply_retry(rows, retry, base_label, retry_ok):
     """Replace each base-run row of (config, harness) listed in census_retry by the retry row,
-    if the base outcome is one the retry names and the retry invocation passed its identity
-    checks. The replaced row's outcome and resources stay on the new row as prev_*. Returns the
-    rows, identity problems and other problems (a listed row without a retry result keeps its
-    base row)."""
+    if the retry row has a result, the base outcome is one the retry names and the retry
+    invocation passed its identity checks. The replaced row's outcome and resources stay on the
+    new row as prev_*, retry_status=replaced.
+
+    A retry row without a result (NOT_RUN) is dropped with a note and its base row stays. A
+    retry row that fails a check (its invocation's identity, listed, base present, base outcome,
+    reported twice) stays in the CSV with retry_status=excluded: <reason>; complete_census_rows
+    marks it identity_ok=false, so it is shown as Excluded and its base row stays counted.
+    Returns the rows, identity problems and notes."""
     listed = {(c, h) for c, names in retry["harnesses"].items() for h in names}
     base = {(r["config"], r["harness"]): r for r in rows
             if not r.get("_retry") and r["partition"] != "0" and r.get("source") == base_label}
-    fresh, identity, notes, drop = {}, [], [], set()
+    fresh, identity, notes, drop, no_result = {}, [], [], set(), set()
+
+    def reject(row, reason):
+        row["_retry_rejected"] = True
+        row["retry_status"] = f"excluded: {reason}"
+
     for row in rows:
         if not row.get("_retry"):
             continue
         key = (row["config"], row["harness"])
-        drop.add(id(row))
         if not retry_ok.get((row["source"], row["invocation"]), False):
+            reject(row, f"invocation {row['invocation']} failed its identity checks")
             continue
         if key in fresh:
             identity.append(f"retry: {key[0]} {key[1]} reported twice")
+            reject(row, "reported twice")
+            continue
+        if not retry_has_result(row):
+            drop.add(id(row))
+            no_result.add(key)
+            notes.append(f"retry: {key[0]} {key[1]} has no result in {row['invocation']} "
+                         f"({row.get('outcome')}: "
+                         f"{row.get('failed_description') or row.get('result_source')}); its "
+                         f"{base_label} row stays")
             continue
         fresh[key] = row
-    for key in sorted(listed - set(fresh)):
+    for key in sorted(listed - set(fresh) - no_result):
         notes.append(f"retry: no counted result for {key[0]} {key[1]}; its {base_label} row "
                      "stays")
     for key, row in sorted(fresh.items()):
         old = base.get(key)
+        problem = None
         if key not in listed:
-            identity.append(f"retry: {key[0]} {key[1]} is not listed for retry")
+            problem = f"retry: {key[0]} {key[1]} is not listed for retry"
         elif old is None:
-            identity.append(f"retry: {base_label} has no row for {key[0]} {key[1]}")
+            problem = f"retry: {base_label} has no row for {key[0]} {key[1]}"
         elif summary_bucket(old) not in retry["outcomes"]:
-            identity.append(f"retry: {key[0]} {key[1]} was {summary_bucket(old)} in "
-                            f"{base_label}, not one of {', '.join(retry['outcomes'])}")
-        else:
-            row.update(prev_outcome=summary_bucket(old), prev_source=old.get("source", ""),
-                       prev_invocation=old["invocation"],
-                       prev_verification_time_s=old.get("verification_time_s", ""),
-                       prev_cbmc_peak_rss_kib=old.get("cbmc_peak_rss_kib", ""),
-                       prev_jobs=old.get("jobs", ""), prev_rss_cap_kib=old.get("rss_cap_kib", ""))
-            drop.add(id(old))
-            drop.discard(id(row))
+            problem = (f"retry: {key[0]} {key[1]} was {summary_bucket(old)} in {base_label}, "
+                       f"not one of {', '.join(retry['outcomes'])}")
+        if problem:
+            identity.append(problem)
+            reject(row, problem)
+            continue
+        row.update(prev_outcome=summary_bucket(old), prev_source=old.get("source", ""),
+                   prev_invocation=old["invocation"],
+                   prev_verification_time_s=old.get("verification_time_s", ""),
+                   prev_cbmc_peak_rss_kib=old.get("cbmc_peak_rss_kib", ""),
+                   prev_jobs=old.get("jobs", ""), prev_rss_cap_kib=old.get("rss_cap_kib", ""),
+                   retry_status="replaced")
+        drop.add(id(old))
     return [r for r in rows if id(r) not in drop], identity, notes
 
 
@@ -1629,9 +1673,14 @@ def cmd_aggregate(args):
         rows, retry_identity_problems, retry_notes = apply_retry(rows, retry, base_label,
                                                                  retry_ok)
         identity += retry_identity_problems
-        retry_rows = [r for r in rows if r.get("_retry")]
-    elif any(r.get("_retry") for r in rows):
-        rows = [r for r in rows if not r.get("_retry")]
+        retry_rows = [r for r in rows if r.get("retry_status") == "replaced"]
+    else:
+        # Retry rows without a census_retry in the request (an identity problem already):
+        # kept as Excluded, never counted.
+        for row in rows:
+            if row.get("_retry"):
+                row["_retry_rejected"] = True
+                row["retry_status"] = "excluded: the run request has no census_retry"
     rows, problems = complete_census_rows(rows, summaries, configs, harness_rows,
                                           shards_by_config, source_by_config)
     problems = orphans + retry_notes + problems

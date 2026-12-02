@@ -70,8 +70,9 @@
     "jobs": 2,
     "harness_timeout": "600s",
     "rss_cap_kib": 6291456,
-    "runner_cap_budget_kib": 13631488,
-    "runner_cap_budget_note": "sum of the per-process RSS caps of one invocation (jobs x rss_cap_kib, here or in run.census_retry.resources) stays within 13 GiB of the runner's 15 GiB available; the memguard floor of 1 GiB covers kani-driver, goto-instrument and the runner. Attempt 1 died at 2 x 13 GiB",
+    "runner_cap_budget_kib": 12582912,
+    "runner_cap_budget_single_kib": 13631488,
+    "runner_cap_budget_note": "ceiling on jobs x rss_cap_kib of one invocation (here or in run.census_retry.resources), of the runner's 15 GiB available: 12 GiB for --jobs >= 2 (several CBMC plus kani-driver and goto-instrument side by side), 13 GiB only for --jobs=1 (one CBMC at a time); the memguard floor of 1 GiB covers the rest. Attempt 1 died at 2 x 13 GiB",
     "memguard_min_available_kib": 1048576,
     "attempt1": {
       "run_id": 46909974898,
