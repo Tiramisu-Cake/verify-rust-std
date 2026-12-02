@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** (воспроизведения ARGBUF и CLOSURE: [раздел](#воспроизведения); база A и финальная сводка: [раздел](#база-a); попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (воспроизведения ARGBUF и CLOSURE: [раздел](#воспроизведения), доработка 1 после run 46983185564: [раздел](#доработка-1); база A и финальная сводка: [раздел](#база-a); попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -739,3 +739,26 @@ Cargo, rustc, Kani и CBMC локально не запускались. Push, A
 - Typed-привязки новых отчётов в binder нет (`typed_binding=MANUAL`). Привязка — ручная, по месту проверки, функции и anchors.
 - Nightly отличается от переписи: в U2 был `b66a0ebef3` = `1c6e63b1f7` с `nightly-2026-11-21`. Номера строк std и имя крейта модели (`kani` против `core`) будут другими. Механизм от этого не зависит.
 - Ожидание CLOSURE-ON — гипотеза (см. выше). Ожидания ARGBUF выведены из исходника, трассой не подтверждены.
+
+## Доработка 1
+
+**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE`. Run `46983185564` (trigger `bf85356de7`, tree `427077ba9a`, parent `467af9cb8d`) упал на шаге «Validate frozen control and run synthetic tests», до первого корня. Тест `test_admission_reserves_inspector_cleanup_and_full_watchdogs` проверял точное равенство `now - start == 1800`, где `start` — сырое чтение `time.monotonic()`. На раннере `(start + 1800) - start` округлилось до `1799.9999999999998`. Локально база часов была «удачной».
+
+**Что исправлено.** В тесте эпоха теперь целая (`float(int(time.monotonic()))`). Все суммы и разности лимитов в нём — целые числа меньше 2^53, поэтому в двоичной плавающей точке они точны, и проверки ровно на границе (`admission(now, end)` даёт слот, `end - 0.01` — `None`) остаются точными. Отдельно проверена дробная эпоха (`start - 0.9`), как на реальном раннере: три границы `job_boundary` совпадают с целыми с допуском `1e-6`. Старая версия теста с подставленной базой `14658.518927319832` падает (`4500.000000000002 != 4500`), новая на пяти таких базах проходит. По оценке на случайных базах из `[1, 1e6)` старое точное сравнение ломается примерно в 0,8% случаев.
+
+**Логика допуска не затронута.** В `diagnostic.py` нет сравнений разностей часов на равенство. `admission` и проверка перед запуском child (`now + wall + cleanup > checker_deadline`) сравнивают через `>`, а между ними 3 с `worker_startup_seconds`. Ошибка округления в один ulp (~1e-12 с) меньше дрожания самих часов, и запас job 666 с её поглощает. `job_boundary` в `ch8-kani5196-control/campaign.py` только складывает и не сравнивает. В унаследованном `test_campaign.py` есть такие же точные `assertEqual` по deadline-полям, но там `start = 1000` и смещения двоичные (±0,5, 0,25), так что сравнение точно. К тому же CI запускает только `discover -s control/ch8-kani5196-diag-control`.
+
+| Поле | Значение |
+| --- | --- |
+| Control commit | `d825d7e3aaf53f20eceb2e73a2ccc1c118f9472b`, родитель `dc0a9ce0d5` |
+| Control tree | `f1865b1020dba608f225a3dc25b99ea1a9c695ac` |
+| Review-trigger branch | `ch8-kani5196-argbuf-closure-review-trigger-r1` |
+| Review-trigger commit | `a0b185e06670dbc3a231c07dce571430263ab996` (`[skip ci]`), единственный родитель `467af9cb8d`, tree `f1865b1020` |
+| SHA-256 `CI-REQUEST.json` | `50d2b7d926992071f2a9b3be6a12637a1c70c03f6be95540455cee4aceca2fc9` |
+| SHA-256 `test_diagnostic.py` | `ace0155291889380404e81d7d68aa60ff11191c3cbd71e2849d13ae1bb23b7c3` |
+
+Изменились только `test_diagnostic.py` и его хэш в `CI-REQUEST.json`. Roster, фикстуры, лимиты, workflow и ожидания те же, что в разделе [Воспроизведения](#воспроизведения).
+
+**Проверки.** Из чистого shallow-клона `-r1` (глубина 3) `diagnostic.py validate` прошёл: SHA, tree, единственный родитель, 18 путей, 37 хэшей payload. Неверные attempt, SHA, ref и event отклонены. `unittest discover` — 27 OK, 21 с. `git diff --check` чистый. rustfmt, YAML и `bash -n` не повторялись, потому что фикстуры и workflow не менялись. Push не было.
+
+**Запуск.** Порядок тот же, что в разделе «Запуск», но tree `f1865b1020…` и request SHA-256 `50d2b7d9…`. Сейчас в `uninit-ci/ch8-q-pilot-v1` лежит `bf85356de7`, у него тот же родитель. Run `46983185564` упал на самопроверке до любого корня. По прецеденту CAL2 `45326209217` («self-test defect before any root») его можно учесть как charged 0. Решение за координатором.
