@@ -1,0 +1,16 @@
+{
+  "attempt": 0,
+  "branch": "ci/ch8-ub-census-20261202",
+  "go": false,
+  "inputs_sha256": {
+    "../.github/workflows/ch8-ub-census.yml": "aa98e64c8d2d6c3111ebcd3dd61bc082c35e5e3c411803c8bbf02bf0374021b7",
+    "cbmc_wrap.py": "dcf1875c81662f73248e3ef99611be2f1b8a508da446b2fe2912d38f8051eb50",
+    "census.py": "fb8c482071dd9bb0f9fa7576ddfed49ea3842338a91cb5912401f8e49c3c92a2",
+    "configs.json": "91712d4416650e6c8eb75bbffc0a8a6203fc4c2e2d2b382302bae862fa0639bd",
+    "harnesses.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
+    "known-issues.json": "ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e",
+    "run-invocation.sh": "382b957d7f30a7279cac180d6aa4e0c251d7ec70853aa28fcba7645f55526286"
+  },
+  "note": "The trigger commit changes only go to true and attempt to 1. proof_credit=NONE.",
+  "schema": "ch8-ub-census-run-request-v1"
+}

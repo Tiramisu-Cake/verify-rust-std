@@ -1,0 +1,30 @@
+{
+  "schema": "ch8-ub-census-hints-v1",
+  "note": "Triage hints only. A hint names the first matching tracker entry for a failed property; it is not a verdict. Tracker states as of 2026-12-02. Unmatched failures are UNCLASSIFIED and need manual triage before any conclusion.",
+  "hints": [
+    {"issue": "kani#3762", "state": "closed by kani#5205, merged in Kani main 8c6dba5935 (V1, V2)", "class": "unsupported_construct",
+     "pattern": "checking validity of `copy_nonoverlapping`"},
+    {"issue": "kani#5233", "state": "open; kani#5235 proposes the fix (V2)", "class": "unsupported_construct",
+     "pattern": "checking validity of `[^`]*` for `\\*mut \\[[^`]*; *[0-9]+\\]`"},
+    {"issue": "kani#5215", "state": "open", "class": "unsupported_construct",
+     "pattern": "checking validity of `[^`]*` for `[^`]*dyn "},
+    {"issue": "kani#5164", "state": "open", "class": "unsupported_construct",
+     "pattern": "memory initialization of intrinsic `(IntegerMin|IntegerMax|ColdPath|integer_min|integer_max|cold_path)"},
+    {"issue": "kani#5165", "state": "open", "class": "unsupported_construct",
+     "pattern": "memory initialization for pointers to `[^`]*(TryReserveErrorKind|Option<|NonNull|NonZero)"},
+    {"issue": "kani#5151", "state": "open; kani#5196 extends union support (U2)", "class": "unsupported_construct",
+     "pattern": "memory initialization for pointers to `[^`]*MaybeUninit"},
+    {"issue": "kani#5196", "state": "open PR (U2 = its head on nightly-2026-11-21)", "class": "unsupported_construct",
+     "pattern": "(dereference on a union field|memory initialization for pointers to `[^`]*union)"},
+    {"issue": "kani#3300", "state": "open tracking issue", "class": "unsupported_construct",
+     "pattern": "memory initialization checks across"},
+    {"issue": "kani5196-ITER (comment draft, related kani#5229)", "state": "reported on kani#5196 head; not filed", "class": "safety_check",
+     "pattern": "ptr::read::<usize>"},
+    {"issue": "kani5196-SELECT (comment draft)", "state": "reported on kani#5196 head; not filed", "class": "safety_check",
+     "pattern": "transmute_neo::<std::mem::MaybeUninit<\\*const "},
+    {"issue": "kani#5239", "state": "open", "class": null, "pattern": "realloc"},
+    {"issue": "kani#5208", "state": "open", "class": null, "pattern": "NonZero[^ ]*::new.*transmute|transmute.*NonZero"},
+    {"issue": "kani#5181", "state": "open", "class": null, "pattern": "write_any_slice"},
+    {"issue": "kani#5232", "state": "open; kani#5234 proposes the fix (V2)", "class": null, "pattern": "c_bool|bool ordering"}
+  ]
+}
