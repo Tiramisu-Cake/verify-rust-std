@@ -6,9 +6,10 @@ Subcommands, all offline apart from reading local files:
   prepare   one census job: partition harnesses, Kani selection, argv for scripts/run-kani.sh
   control   one control job: the same for each OFF/ON invocation of the mutant roots
   stamp     prefix each stdin line with the epoch time (for phase durations)
+  memguard  sample MemAvailable during a run; below the floor, kill the largest live CBMC
   collect   turn one invocation's Kani --export-json, CBMC shim log and run log into results.csv
   discover  compare a `kani list --format json` file with harnesses.tsv; standard partitions
-  aggregate merge downloaded job outputs into one CSV and a Markdown summary
+  aggregate merge job outputs of this run and of reused earlier runs into one CSV and summary
 
 Diagnostic data only, proof_credit=NONE.
 """
@@ -19,6 +20,7 @@ import glob
 import json
 import os
 import re
+import signal
 import sys
 import time
 
@@ -32,8 +34,9 @@ CSV_FIELDS = [
     "failed_location", "n_failed", "n_failed_unsupported", "unsupported_failed_ids",
     "n_properties", "covers_total", "covers_satisfied", "verification_time_s", "cbmc_wall_s",
     "cbmc_peak_rss_kib", "rss_source", "oom_source", "harness_timeout", "issue_hint",
-    "result_source",
+    "result_source", "shard", "jobs", "rss_cap_kib",
 ]
+WORKFLOW_PATH = ".github/workflows/ch8-ub-census.yml"
 
 
 class CensusError(Exception):
@@ -62,7 +65,23 @@ def load_configs(root=HERE):
     for name, cfg in configs["configs"].items():
         require(cfg["kani"] in configs["kani"], f"config {name}: unknown Kani {cfg['kani']}")
         require(cfg["flags"] and cfg["flags"][0] == "-Z", f"config {name}: flags must be -Z ...")
+    census = configs["census"]
+    require(census["jobs"] * census["rss_cap_kib"] <= census["runner_cap_budget_kib"],
+            "jobs x rss_cap_kib exceeds runner_cap_budget_kib")
+    require(census["shards"] >= 1, "shards must be at least 1")
     return configs
+
+
+def resources(census):
+    """What one census or control invocation runs with; recorded in request.json. KANI_JOBS is
+    not among them: run-kani.sh reads it only in its WORKER_* mode, which the census does not
+    use, so the explicit --jobs in kani-args.txt is what limits parallel CBMC processes."""
+    return {"jobs": census["jobs"], "rss_cap_kib": census["rss_cap_kib"],
+            "memguard_min_available_kib": census["memguard_min_available_kib"]}
+
+
+def invocation_id(config, partition, shard, shards):
+    return f"{config}-p{partition}" if shards == 1 else f"{config}-p{partition}s{shard}"
 
 
 def load_harnesses(root=HERE):
@@ -85,6 +104,26 @@ def check_harness_list(configs, rows):
 def partition_rows(rows, partition, parts):
     require(1 <= partition <= parts, f"partition {partition} outside 1..{parts}")
     return [row for index, row in enumerate(rows) if index % parts + 1 == partition]
+
+
+def shard_rows(rows, shard, shards):
+    require(1 <= shard <= shards, f"shard {shard} outside 1..{shards}")
+    return [row for index, row in enumerate(rows) if index % shards + 1 == shard]
+
+
+def census_plan(configs, rows, config_names):
+    """Every (config, partition, shard) census job with its harness names."""
+    census = configs["census"]
+    plan = []
+    for config in config_names:
+        for partition in range(1, census["partitions"] + 1):
+            part = partition_rows(rows, partition, census["partitions"])
+            for shard in range(1, census["shards"] + 1):
+                plan.append({"config": config, "partition": partition, "shard": shard,
+                             "id": invocation_id(config, partition, shard, census["shards"]),
+                             "harnesses": [r["harness"] for r in
+                                           shard_rows(part, shard, census["shards"])]})
+    return plan
 
 
 def read_std_pin(std_dir):
@@ -119,7 +158,7 @@ def kani_args(harnesses, flags, census, export_path):
     args = []
     for name in harnesses:
         args += ["--harness", name]
-    args += ["--exact", f"--jobs={census['jobs']}", "--output-format=terse"]
+    args += ["--exact", f"--jobs={int(census['jobs'])}", "--output-format=terse"]
     args += list(flags)
     args += ["--harness-timeout", census["harness_timeout"]]
     args += ["-Z", "export-json", "--export-json", export_path, "--output-into-files"]
@@ -162,21 +201,25 @@ def cmd_prepare(args):
     cfg = configs["configs"][args.config]
     out_dir = os.path.abspath(args.out)
     os.makedirs(out_dir, exist_ok=True)
-    selected = partition_rows(rows, args.partition, census["partitions"])
+    selected = shard_rows(partition_rows(rows, args.partition, census["partitions"]),
+                          args.shard, census["shards"])
     names = [row["harness"] for row in selected]
     env = kani_selection(configs, cfg["kani"], args.std, out_dir)
+    invocation = invocation_id(args.config, args.partition, args.shard, census["shards"])
     request = {
-        "schema": "ch8-ub-census-request-v1", "proof_credit": "NONE", "kind": "census",
-        "config": args.config, "invocation": f"{args.config}-p{args.partition}",
+        "schema": "ch8-ub-census-request-v2", "proof_credit": "NONE", "kind": "census",
+        "config": args.config, "invocation": invocation,
         "partition": args.partition, "partitions": census["partitions"],
+        "shard": args.shard, "shards": census["shards"],
         "kani_key": cfg["kani"], "kani": configs["kani"][cfg["kani"]], "flags": cfg["flags"],
         "std_commit": configs["std"]["census_commit"], "std_tree": configs["std"]["census_tree"],
         "harnesses": [{"harness": r["harness"], "kind": r["kind"]} for r in selected],
-        "harness_timeout": census["harness_timeout"], "rss_cap_kib": census["rss_cap_kib"],
+        "harness_timeout": census["harness_timeout"], **resources(census),
         "kani_args": kani_args(names, cfg["flags"], census, os.path.join(out_dir, "export.json")),
     }
     write_invocation(out_dir, request, env)
-    print(f"{args.config} p{args.partition}: {len(names)} harnesses, Kani {cfg['kani']}")
+    print(f"{invocation}: {len(names)} harnesses, Kani {cfg['kani']}, jobs {census['jobs']}, "
+          f"RSS cap {census['rss_cap_kib']} KiB")
     return 0
 
 
@@ -197,7 +240,7 @@ def cmd_control(args):
         roots = [dict(controls["roots"][key], key=key) for key in spec["roots"]]
         env = kani_selection(configs, args.kani, args.std, out_dir)
         request = {
-            "schema": "ch8-ub-census-request-v1", "proof_credit": "NONE", "kind": "control",
+            "schema": "ch8-ub-census-request-v2", "proof_credit": "NONE", "kind": "control",
             "config": spec.get("config", "OFF"), "invocation": spec["id"], "partition": 0,
             "kani_key": args.kani, "kani": configs["kani"][args.kani], "flags": flags,
             "std_commit": configs["std"]["control_commit"],
@@ -206,7 +249,8 @@ def cmd_control(args):
                            "root": r["key"], "class": r["class"], "mutant": r["mutant"]}
                           for r in roots],
             "control_file": configs["std"]["control_file"], "read_lines": markers,
-            "harness_timeout": census["harness_timeout"], "rss_cap_kib": census["rss_cap_kib"],
+            "expected_checks": controls["expected_checks"],
+            "harness_timeout": census["harness_timeout"], **resources(census),
             "kani_args": kani_args([r["harness"] for r in roots], flags, census,
                                    os.path.join(out_dir, "export.json")),
         }
@@ -264,11 +308,78 @@ def file_sha256(path):
 WORKFLOW = "../.github/workflows/ch8-ub-census.yml"
 
 
+REQUEST_SCHEMA = "ch8-ub-census-run-request-v2"
+
+
+def check_selection(request, configs):
+    """`run` names what this run executes and `reuse` the earlier runs whose artifacts the
+    aggregate takes. Both are required and explicit (a missing field runs nothing); together
+    they must name every census config, every control job and the discovery exactly once."""
+    problems = []
+    run, reuse = request.get("run"), request.get("reuse")
+    if not isinstance(run, dict):
+        return ["run: missing; name census_configs, controls and discover explicitly"]
+    if not isinstance(reuse, list):
+        return ["reuse: missing; use [] when nothing is reused"]
+    all_configs, all_controls = list(configs["configs"]), list(configs["controls"]["jobs"])
+    owner_cfg, owner_ctl, discover = {}, {}, []
+    for label, spec in [("run", run)] + [(f"reuse {r.get('run_id')}", r) for r in reuse]:
+        for key in ("census_configs", "controls", "discover"):
+            if key not in spec:
+                problems.append(f"{label}: {key} missing")
+        for key, universe, owner in (("census_configs", all_configs, owner_cfg),
+                                     ("controls", all_controls, owner_ctl)):
+            values = spec.get(key, [])
+            if not isinstance(values, list):
+                problems.append(f"{label}: {key} must be a list")
+                continue
+            for value in values:
+                if value not in universe:
+                    problems.append(f"{label}: unknown {key} entry {value}")
+                elif value in owner:
+                    problems.append(f"{label}: {value} already taken by {owner[value]}")
+                else:
+                    owner[value] = label
+        if spec.get("discover") is True:
+            discover.append(label)
+        elif spec.get("discover") is not False and "discover" in spec:
+            problems.append(f"{label}: discover must be true or false")
+    for entry in reuse:
+        if not isinstance(entry.get("run_id"), int) or isinstance(entry.get("run_id"), bool):
+            problems.append(f"reuse: run_id {entry.get('run_id')!r} is not an integer")
+        if not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("head_sha", ""))):
+            problems.append(f"reuse {entry.get('run_id')}: head_sha must be a full commit id")
+    if len({e.get("run_id") for e in reuse}) != len(reuse):
+        problems.append("reuse: a run is listed twice")
+    for key, universe, owner in (("census config", all_configs, owner_cfg),
+                                 ("control job", all_controls, owner_ctl)):
+        missing = [v for v in universe if v not in owner]
+        if missing:
+            problems.append(f"{key} neither run nor reused: {', '.join(missing)}")
+    if len(discover) != 1:
+        problems.append(f"discovery must come from exactly one source, got {discover or 'none'}")
+    return problems
+
+
+def gate_outputs(request, configs, rows):
+    run = request["run"]
+    plan = census_plan(configs, rows, run["census_configs"])
+    include = [{k: job[k] for k in ("config", "partition", "shard", "id")} for job in plan]
+    controls = [k for k in configs["controls"]["jobs"] if k in run["controls"]]
+    return {"census_matrix": json.dumps({"include": include}, separators=(",", ":")),
+            "census_count": str(len(include)),
+            "controls": json.dumps(controls, separators=(",", ":")),
+            "controls_count": str(len(controls)),
+            "discover": "true" if run["discover"] else "false",
+            "reuse_runs": json.dumps([e["run_id"] for e in request["reuse"]])}
+
+
 def cmd_gate(args):
-    """The trigger file must name this branch, the reviewed inputs and say GO."""
+    """The trigger file must name this branch, the reviewed inputs, an explicit selection and
+    say GO. With --github-output, write the job selection for the workflow."""
     request = load_json(os.path.join(HERE, "RUN-REQUEST.json"))
     problems = []
-    if request.get("schema") != "ch8-ub-census-run-request-v1":
+    if request.get("schema") != REQUEST_SCHEMA:
         problems.append("schema")
     if request.get("go") is not True:
         problems.append("go is not true")
@@ -284,9 +395,20 @@ def cmd_gate(args):
     configs = load_configs()
     rows = load_harnesses()
     check_harness_list(configs, rows)
+    problems += check_selection(request, configs)
+    outputs = {} if problems else gate_outputs(request, configs, rows)
     print(json.dumps({"go": request.get("go"), "attempt": request.get("attempt"),
-                      "problems": problems}, sort_keys=True))
-    return 1 if problems else 0
+                      "problems": problems, "census_jobs": outputs.get("census_count"),
+                      "controls": outputs.get("controls"), "discover": outputs.get("discover"),
+                      "reuse_runs": outputs.get("reuse_runs")}, sort_keys=True))
+    if problems:
+        return 1
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as handle:
+            for key, value in outputs.items():
+                require("\n" not in value, f"newline in output {key}")
+                handle.write(f"{key}={value}\n")
+    return 0
 
 
 def cmd_stamp(_args):
@@ -295,6 +417,142 @@ def cmd_stamp(_args):
         out.write(b"%.3f " % time.time() + line)
         out.flush()
     return 0
+
+
+# ---------------------------------------------------------------- memguard
+
+def mem_available_kib(path="/proc/meminfo"):
+    with open(path, encoding="ascii") as handle:
+        for line in handle:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1])
+    return 0
+
+
+def append_jsonl(path, record):
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+class LiveCbmc:
+    """CBMC processes the shim reported as started and not yet ended (cbmc-rss.jsonl, read
+    incrementally), with their current RSS from /proc."""
+
+    def __init__(self, log_path, proc_root="/proc"):
+        self.log_path, self.proc_root, self.offset, self.live = log_path, proc_root, 0, {}
+
+    def refresh(self):
+        try:
+            with open(self.log_path, "rb") as handle:
+                handle.seek(self.offset)
+                data = handle.read()
+        except OSError:
+            return
+        end = data.rfind(b"\n") + 1
+        self.offset += end
+        for line in data[:end].splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("event") == "start" and rec.get("pid"):
+                self.live[rec["pid"]] = rec.get("goto")
+            elif rec.get("event") == "end":
+                self.live.pop(rec.get("pid"), None)
+
+    def sizes(self):
+        """(rss_kib, pid, goto) of each live CBMC, largest first. A pid that is gone or no longer
+        a process named cbmc (pid reuse) is dropped."""
+        out = []
+        for pid, goto in list(self.live.items()):
+            base = os.path.join(self.proc_root, str(pid))
+            try:
+                with open(os.path.join(base, "comm"), encoding="utf-8") as handle:
+                    comm = handle.read().strip()
+                rss = 0
+                with open(os.path.join(base, "status"), encoding="utf-8") as handle:
+                    for line in handle:
+                        if line.startswith("VmRSS:"):
+                            rss = int(line.split()[1])
+            except (OSError, ValueError, IndexError):
+                self.live.pop(pid, None)
+                continue
+            if comm != "cbmc":
+                self.live.pop(pid, None)
+                continue
+            out.append((rss, pid, goto))
+        return sorted(out, reverse=True)
+
+
+def guard_step(live, available_kib, floor_kib, guard_log, kill=os.kill):
+    """Below the floor, SIGKILL the largest live CBMC and record it. The shim then exits 137 and
+    kani-driver reports OUT_OF_MEMORY for that harness; collect marks it CENSUS_MEMGUARD."""
+    if not floor_kib or available_kib >= floor_kib:
+        return None
+    live.refresh()
+    sizes = live.sizes()
+    if not sizes:
+        return None
+    rss, pid, goto = sizes[0]
+    try:
+        kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return None
+    live.live.pop(pid, None)
+    record = {"event": "memguard_kill", "pid": pid, "goto": goto, "rss_kib": rss,
+              "available_kib": available_kib, "floor_kib": floor_kib,
+              "t": round(time.time(), 3)}
+    append_jsonl(guard_log, record)
+    return record
+
+
+def cmd_memguard(args):
+    """Runs beside run-kani.sh until killed. Writes memavailable.tsv (epoch, MemAvailable KiB,
+    load) every --tsv-every s, prints a memory line to the job log every --print-every s (the
+    log survives even when the runner dies before the upload), and enforces the floor every
+    --interval s."""
+    out_dir = os.path.abspath(args.out)
+    live = LiveCbmc(os.path.join(out_dir, "cbmc-rss.jsonl"))
+    tsv = os.path.join(out_dir, "memavailable.tsv")
+    guard_log = os.path.join(out_dir, "memguard.jsonl")
+    last_tsv = last_print = 0.0
+    while True:
+        now = time.time()
+        avail = mem_available_kib()
+        if now - last_tsv >= args.tsv_every:
+            last_tsv = now
+            try:
+                with open("/proc/loadavg", encoding="ascii") as handle:
+                    load = handle.read().split()[0]
+            except OSError:
+                load = ""
+            with open(tsv, "a", encoding="utf-8") as handle:
+                handle.write(f"{int(now)} {avail} {load}\n")
+        record = guard_step(live, avail, args.min_available_kib, guard_log)
+        if record:
+            print(f"census-memguard: MemAvailable {avail} KiB below {args.min_available_kib} "
+                  f"KiB; killed CBMC pid {record['pid']} ({record['goto']}) at RSS "
+                  f"{record['rss_kib']} KiB", flush=True)
+        if now - last_print >= args.print_every:
+            last_print = now
+            live.refresh()
+            rss = ", ".join(str(r // 1024) for r, _, _ in live.sizes()) or "none"
+            print(f"census-mem: {time.strftime('%H:%M:%SZ', time.gmtime(now))} MemAvailable "
+                  f"{avail // 1024} MiB; live CBMC RSS MiB: {rss}", flush=True)
+        if args.once:
+            return 0
+        time.sleep(args.interval)
+
+
+def min_available_kib(tsv_path):
+    values = []
+    if os.path.exists(tsv_path):
+        with open(tsv_path, encoding="utf-8") as handle:
+            for line in handle:
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    values.append(int(parts[1]))
+    return min(values) if values else None
 
 
 # ---------------------------------------------------------------- collect
@@ -323,30 +581,35 @@ def metadata_map(root):
     return mapping
 
 
-def rss_by_harness(log_path, mapping):
-    """Per harness: peak RSS (KiB), CBMC wall (s), source, and whether the census cap fired."""
+def rss_by_harness(log_path, mapping, guard_path=None):
+    """Per harness: peak RSS (KiB), CBMC wall (s), source, and whether the census cap or the
+    memguard killed its CBMC."""
     result = {}
-    if not os.path.exists(log_path):
-        return result
-    with open(log_path, encoding="utf-8") as handle:
-        for line in handle:
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if not rec.get("goto"):
-                continue
-            name = mapping.get(goto_key(rec["goto"]), "UNMAPPED:" + goto_key(rec["goto"]))
-            entry = result.setdefault(name, {"peak": 0, "wall": 0.0, "ends": 0, "beats": 0,
-                                             "capped": False})
-            if rec.get("event") == "end":
-                entry["ends"] += 1
-                entry["peak"] = max(entry["peak"], int(rec.get("maxrss_kib", 0)))
-                entry["wall"] += float(rec.get("wall_s", 0.0))
-                entry["capped"] = entry["capped"] or bool(rec.get("capped"))
-            elif rec.get("event") == "beat":
-                entry["beats"] += 1
-                entry["peak"] = max(entry["peak"], int(rec.get("hwm_kib", 0)))
+    lines = []
+    for path in (log_path, guard_path):
+        if path and os.path.exists(path):
+            with open(path, encoding="utf-8") as handle:
+                lines += handle.readlines()
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not rec.get("goto"):
+            continue
+        name = mapping.get(goto_key(rec["goto"]), "UNMAPPED:" + goto_key(rec["goto"]))
+        entry = result.setdefault(name, {"peak": 0, "wall": 0.0, "ends": 0, "beats": 0,
+                                         "capped": False, "guarded": False})
+        if rec.get("event") == "memguard_kill":
+            entry["guarded"] = True
+        elif rec.get("event") == "end":
+            entry["ends"] += 1
+            entry["peak"] = max(entry["peak"], int(rec.get("maxrss_kib", 0)))
+            entry["wall"] += float(rec.get("wall_s", 0.0))
+            entry["capped"] = entry["capped"] or bool(rec.get("capped"))
+        elif rec.get("event") == "beat":
+            entry["beats"] += 1
+            entry["peak"] = max(entry["peak"], int(rec.get("hwm_kib", 0)))
     return result
 
 
@@ -396,7 +659,8 @@ def classify(entry, rss, hints):
         row["outcome"] = "TIMEOUT"
     elif kind == "OUT_OF_MEMORY":
         row["outcome"] = "OOM"
-        row["oom_source"] = "CENSUS_RSS_CAP" if rss.get("capped") else "CBMC_OR_KERNEL"
+        row["oom_source"] = ("CENSUS_RSS_CAP" if rss.get("capped") else
+                             "CENSUS_MEMGUARD" if rss.get("guarded") else "CBMC_OR_KERNEL")
     else:
         row["outcome"] = "CRASH"
     first = (real or unsupported or [None])[0]
@@ -522,6 +786,19 @@ def export_config_problems(export, request):
     return problems
 
 
+def request_resources(request):
+    """Shard, --jobs and RSS cap of an invocation; requests written before FIX3 have no shard
+    or jobs field, so jobs then comes from its kani-args."""
+    jobs = request.get("jobs")
+    if jobs is None:
+        for arg in request.get("kani_args", []):
+            match = re.fullmatch(r"--jobs=([0-9]+)", arg)
+            if match:
+                jobs = int(match.group(1))
+    return {"shard": f"{request.get('shard', 1)}/{request.get('shards', 1)}",
+            "jobs": "" if jobs is None else jobs, "rss_cap_kib": request.get("rss_cap_kib", "")}
+
+
 def cmd_collect(args):
     out_dir = os.path.abspath(args.out)
     request = load_json(os.path.join(out_dir, "request.json"))
@@ -577,7 +854,8 @@ def cmd_collect(args):
         problems.append(f"std checkout {std.get('head')}/{std.get('tree')} differs")
 
     mapping = metadata_map(args.metadata_root)
-    rss = rss_by_harness(os.path.join(out_dir, "cbmc-rss.jsonl"), mapping)
+    rss = rss_by_harness(os.path.join(out_dir, "cbmc-rss.jsonl"), mapping,
+                         os.path.join(out_dir, "memguard.jsonl"))
     exported = {h["name"]: h for h in (export or {}).get("harnesses", [])}
     requested = [h["harness"] for h in request["harnesses"]]
     extra = sorted(set(exported) - set(requested))
@@ -598,7 +876,7 @@ def cmd_collect(args):
                 "kani": request["kani_key"], "kani_commit": expected["commit"],
                 "flags": " ".join(request["flags"]), "std_commit": request["std_commit"],
                 "partition": request["partition"], "harness": name, "kind": item["kind"],
-                "harness_timeout": request["harness_timeout"],
+                "harness_timeout": request["harness_timeout"], **request_resources(request),
                 "cbmc_wall_s": round(res["wall"], 3) if res.get("ends") else "",
                 "cbmc_peak_rss_kib": res.get("peak", "") if res else "",
                 "rss_source": ("RU_MAXRSS" if res.get("ends") else
@@ -641,6 +919,10 @@ def cmd_collect(args):
         "tools": (export or {}).get("tools"), "phase_marks": marks,
         "vt_sum_s": round(sum(float(r.get("verification_time_s") or 0) for r in rows), 3),
         "rss_unmapped": sorted(k for k in rss if k.startswith("UNMAPPED:"))[:20],
+        "resources": dict(request_resources(request), memguard_min_available_kib=request.get(
+            "memguard_min_available_kib")),
+        "memguard_kills": sum(1 for v in rss.values() if v.get("guarded")),
+        "min_mem_available_kib": min_available_kib(os.path.join(out_dir, "memavailable.tsv")),
     }
     if request["kind"] == "control":
         summary["control"] = control_verdicts(request, rows, exported)
@@ -650,16 +932,32 @@ def cmd_collect(args):
     return 0
 
 
-def control_verdicts(request, rows, exported):
-    """OFF: every root VERIFIED. ON: positive VERIFIED and every failed check of the mutant at
-    its marked read line, with no unsupported failure. A root stopped only by unsupported checks
+def expected_check(prop, request, expected):
+    """A failed check of the expected UB class at the mutant's marked read line."""
+    suffix = request["control_file"].split("library/", 1)[-1]
+    return (str(prop.get("line")) == str(request["read_lines"][expected["ub_class"]])
+            and str(prop.get("file") or "").endswith(suffix)
+            and prop.get("class") == expected["class"]
+            and re.search(expected["description"], prop.get("description") or "") is not None)
+
+
+def control_verdicts(request, rows, exported, expected_checks=None):
+    """OFF: every root VERIFIED. ON: positive VERIFIED; the mutant FAILED, and every failed check
+    is of the expected UB class (class and description) at its marked read line. One invalid read
+    can raise more than one such check (Kani instruments the place and the value it reads), so
+    the count is reported but not required to be one. A root stopped only by unsupported checks
     means the flag does not check this route with this Kani."""
+    if expected_checks is None:
+        expected_checks = request.get("expected_checks") or \
+            load_configs()["controls"]["expected_checks"]
     by_name = {r["harness"]: r for r in rows}
     verdicts = {}
     flag_on = bool(request["flags"])
     for item in request["harnesses"]:
         row = by_name[item["harness"]]
         outcome = row["outcome"]
+        failed = (exported.get(item["harness"]) or {}).get("failed_properties") or []
+        all_expected = ""
         if not flag_on:
             verdict = "MATCH" if outcome == "VERIFIED" else "MISMATCH"
         elif outcome in ("TIMEOUT", "OOM", "CRASH", "NOT_RUN"):
@@ -669,18 +967,14 @@ def control_verdicts(request, rows, exported):
         elif not item["mutant"]:
             verdict = "MATCH" if outcome == "VERIFIED" else "MISMATCH"
         else:
-            line = str(request["read_lines"][item["class"]])
-            failed = (exported.get(item["harness"]) or {}).get("failed_properties") or []
-            at_read = [p for p in failed if str(p.get("line")) == line and
-                       str(p.get("file") or "").endswith(request["control_file"]
-                                                         .split("library/", 1)[-1])]
-            if outcome == "FAILED" and failed and len(at_read) == len(failed):
-                verdict = "MATCH"
-            else:
-                verdict = "MISMATCH"
+            expected = dict(expected_checks[item["class"]], ub_class=item["class"])
+            all_expected = bool(failed) and all(expected_check(p, request, expected)
+                                                for p in failed)
+            verdict = "MATCH" if outcome == "FAILED" and all_expected else "MISMATCH"
         verdicts[item["root"]] = {"harness": item["harness"], "outcome": outcome,
-                                  "verdict": verdict, "n_failed": row.get("n_failed", ""),
-                                  "exactly_one_failed_check": row.get("n_failed") == 1,
+                                  "verdict": verdict, "n_failed": len(failed),
+                                  "all_failed_expected": all_expected,
+                                  "failed_ids": [p.get("id", "") for p in failed],
                                   "failed_id": row.get("failed_id", ""),
                                   "failed_location": row.get("failed_location", "")}
     return verdicts
@@ -740,14 +1034,20 @@ def read_csv(path):
         return list(csv.DictReader(handle))
 
 
-def complete_census_rows(rows, summaries, configs, harness_rows):
+def complete_census_rows(rows, summaries, configs, harness_rows, shards_by_config=None,
+                         source_by_config=None):
     """Mark identity per row and add a NOT_RUN row for every expected (config, harness) pair that
-    no downloaded census artifact reports. Control rows (partition 0) pass through unchanged."""
-    identity = {s["invocation"]: bool(s.get("identity_ok")) for s in summaries}
-    parts = configs["census"]["partitions"]
+    no selected artifact reports. Control rows (partition 0) pass through unchanged."""
+    identity = {(s.get("source", ""), s["invocation"]): bool(s.get("identity_ok"))
+                for s in summaries}
+    census = configs["census"]
+    parts = census["partitions"]
+    shards_by_config = shards_by_config or {}
+    source_by_config = source_by_config or {}
     out, seen, problems = [], set(), []
     for row in rows:
-        row["identity_ok"] = "true" if identity.get(row["invocation"], False) else "false"
+        key = (row.get("source", ""), row["invocation"])
+        row["identity_ok"] = "true" if identity.get(key, False) else "false"
         if row["partition"] != "0":
             key = (row["config"], row["harness"])
             if key in seen:
@@ -755,18 +1055,26 @@ def complete_census_rows(rows, summaries, configs, harness_rows):
                 continue
             seen.add(key)
         out.append(row)
+    positions = {}
+    for partition in range(1, parts + 1):
+        for position, item in enumerate(partition_rows(harness_rows, partition, parts)):
+            positions[item["harness"]] = (partition, position)
     for config, cfg in configs["configs"].items():
-        for index, item in enumerate(harness_rows):
+        shards = shards_by_config.get(config, census["shards"])
+        for item in harness_rows:
             if (config, item["harness"]) in seen:
                 continue
-            partition = index % parts + 1
+            partition, position = positions[item["harness"]]
+            shard = position % shards + 1
             out.append({**{k: "" for k in CSV_FIELDS}, "config": config,
-                        "invocation": f"{config}-p{partition}", "kani": cfg["kani"],
-                        "kani_commit": configs["kani"][cfg["kani"]]["commit"],
+                        "invocation": invocation_id(config, partition, shard, shards),
+                        "kani": cfg["kani"], "kani_commit": configs["kani"][cfg["kani"]]["commit"],
                         "flags": " ".join(cfg["flags"]), "partition": str(partition),
-                        "harness": item["harness"], "kind": item["kind"], "outcome": "NOT_RUN",
-                        "failed_description": "no result in the downloaded artifacts",
-                        "result_source": "MISSING_ARTIFACT", "identity_ok": "n/a"})
+                        "shard": f"{shard}/{shards}", "harness": item["harness"],
+                        "kind": item["kind"], "outcome": "NOT_RUN",
+                        "failed_description": "no result in the selected artifacts",
+                        "result_source": "MISSING_ARTIFACT", "identity_ok": "n/a",
+                        "source": source_by_config.get(config, "")})
     return out, problems
 
 
@@ -777,37 +1085,239 @@ def census_counted(rows):
     return [r for r in rows if r["partition"] != "0" and r.get("identity_ok") in ("true", "n/a")]
 
 
+def invocation_dirs(root):
+    """Directories holding one invocation's summary.json and/or results.csv. The summary
+    artifact of an earlier aggregate is skipped."""
+    dirs = set()
+    for name in ("summary.json", "results.csv"):
+        for path in glob.glob(os.path.join(root, "**", name), recursive=True):
+            directory = os.path.dirname(path)
+            if "ub-census-summary" in os.path.relpath(directory, root).split(os.sep):
+                continue
+            dirs.add(directory)
+    return sorted(dirs)
+
+
+def read_invocation(directory, root):
+    def maybe(name, loader):
+        path = os.path.join(directory, name)
+        return loader(path) if os.path.exists(path) else None
+    inv = {"dir": directory, "rel": os.path.relpath(directory, root),
+           "summary": maybe("summary.json", load_json), "request": maybe("request.json", load_json),
+           "rows": maybe("results.csv", read_csv)}
+    first = (inv["rows"] or [{}])[0]
+    sources = [inv["request"] or {}, inv["summary"] or {}]
+
+    def pick(*keys):
+        for src in sources:
+            for key in keys:
+                if src.get(key) not in (None, ""):
+                    return src[key]
+        return None
+    kind = pick("kind") or ("control" if first.get("partition") == "0" else "census")
+    inv.update(kind=kind, config=pick("config") or first.get("config", ""),
+               kani=pick("kani_key", "kani") or first.get("kani", ""),
+               name=pick("invocation") or first.get("invocation") or
+               os.path.basename(directory))
+    if isinstance(inv["kani"], dict):
+        inv["kani"] = first.get("kani", "")
+    return inv
+
+
+def aggregate_sources(args, configs):
+    """Without --request: everything under --input (one source). With it: this run's artifacts
+    for request['run'] and each reused run's artifacts (downloaded to
+    <reuse-root>/<run_id>/artifacts with its API record in run.json) for its own selection."""
+    if not args.request:
+        spec = {"census_configs": list(configs["configs"]),
+                "controls": list(configs["controls"]["jobs"]), "discover": True, "all": True}
+        return [{"label": "input", "root": args.input, "spec": spec}], None
+    request = load_json(args.request)
+    sources = [{"label": f"run {args.run_id}" if args.run_id else "this run",
+                "root": args.input, "spec": request.get("run") or {}}]
+    for entry in request.get("reuse") or []:
+        base = os.path.join(args.reuse_root, str(entry.get("run_id")))
+        sources.append({"label": f"run {entry.get('run_id')}", "root": os.path.join(base,
+                        "artifacts"), "spec": entry, "meta": os.path.join(base, "run.json")})
+    return sources, request
+
+
+def reused_run_problems(source, request):
+    """The reused run must be this workflow on this branch at the named commit."""
+    if "meta" not in source:
+        return []
+    label, spec = source["label"], source["spec"]
+    if not os.path.exists(source["meta"]):
+        return [f"{label}: no run.json from the Actions API"]
+    meta = load_json(source["meta"])
+    problems = []
+    for key, want in (("id", spec.get("run_id")), ("head_sha", spec.get("head_sha")),
+                      ("head_branch", request.get("branch")), ("path", WORKFLOW_PATH)):
+        if meta.get(key) != want:
+            problems.append(f"{label}: run {key} {meta.get(key)!r} != {want!r}")
+    return problems
+
+
+def invocation_identity(inv, configs, names):
+    """Std, Kani and flags of one selected invocation against configs.json, its harnesses
+    against harnesses.tsv, and its own identity verdict."""
+    label = f"{inv['source']}: {inv['name']}"
+    req = inv["request"]
+    if req is None:
+        return [f"{label}: no request.json"]
+    std, problems = configs["std"], []
+    if inv["kind"] == "census":
+        cfg = configs["configs"].get(req.get("config"))
+        if cfg is None:
+            return [f"{label}: unknown config {req.get('config')}"]
+        want_std = (std["census_commit"], std["census_tree"])
+        if req.get("kani_key") != cfg["kani"] or req.get("flags") != cfg["flags"]:
+            problems.append(f"{label}: Kani {req.get('kani_key')} flags {req.get('flags')} "
+                            f"!= {cfg['kani']} {cfg['flags']}")
+        extra = [h["harness"] for h in req.get("harnesses", []) if h["harness"] not in names]
+        if extra:
+            problems.append(f"{label}: harnesses outside harnesses.tsv: {extra[:3]}")
+    else:
+        want_std = (std["control_commit"], std["control_tree"])
+    if (req.get("std_commit"), req.get("std_tree")) != want_std:
+        problems.append(f"{label}: Std {req.get('std_commit')} != {want_std[0]}")
+    kani = configs["kani"].get(req.get("kani_key"), {})
+    got = req.get("kani") or {}
+    if (got.get("commit"), got.get("tree")) != (kani.get("commit"), kani.get("tree")):
+        problems.append(f"{label}: Kani commit {got.get('commit')} != {kani.get('commit')}")
+    summary = inv["summary"]
+    if summary is not None and not summary.get("identity_ok"):
+        problems.append(f"{label}: failed its own identity checks: "
+                        + "; ".join(summary.get("problems") or [])[:300])
+    return problems
+
+
+def recompute_control(inv, configs):
+    """Control verdicts with the current criterion, from the invocation's own export.json; None
+    when a root is missing from the export (then the stored verdict stays)."""
+    path = os.path.join(inv["dir"], "export.json")
+    if inv["request"] is None or inv["rows"] is None or not os.path.exists(path):
+        return None
+    try:
+        exported = {h["name"]: h for h in load_json(path).get("harnesses", [])}
+    except (ValueError, KeyError):
+        return None
+    names = [h["harness"] for h in inv["request"]["harnesses"]]
+    rows = {r["harness"]: r for r in inv["rows"]}
+    if any(n not in exported or n not in rows for n in names):
+        return None
+    return control_verdicts(inv["request"], list(rows.values()), exported,
+                            configs["controls"]["expected_checks"])
+
+
 def cmd_aggregate(args):
-    rows, summaries, orphans = [], [], []
-    for path in sorted(glob.glob(os.path.join(args.input, "**", "results.csv"), recursive=True)):
-        rows += read_csv(path)
-        summary_path = os.path.join(os.path.dirname(path), "summary.json")
-        if os.path.exists(summary_path):
-            summaries.append(load_json(summary_path))
-        else:
-            orphans.append(f"{os.path.relpath(path, args.input)} has no summary.json; its rows "
-                           "count as failed identity")
-    for path in sorted(glob.glob(os.path.join(args.input, "**", "summary.json"), recursive=True)):
-        if not os.path.exists(os.path.join(os.path.dirname(path), "results.csv")):
-            summary = load_json(path)
-            summaries.append(summary)
-            orphans.append(f"{summary.get('invocation', os.path.relpath(path, args.input))}: "
-                           "summary.json without results.csv")
     configs = load_configs()
-    rows, problems = complete_census_rows(rows, summaries, configs, load_harnesses())
+    harness_rows = load_harnesses()
+    names = {r["harness"] for r in harness_rows}
+    sources, request = aggregate_sources(args, configs)
+    checked = request is not None
+    identity = check_selection(request, configs) if checked else []
+    included, ignored, orphans, std_part = [], [], [], {}
+    for src in sources:
+        spec = src["spec"]
+        if checked:
+            identity += reused_run_problems(src, request)
+        if not os.path.isdir(src["root"]):
+            orphans.append(f"{src['label']}: no artifacts at {src['root']}")
+            continue
+        for directory in invocation_dirs(src["root"]):
+            inv = read_invocation(directory, src["root"])
+            wanted = spec.get("census_configs", []) if inv["kind"] == "census" else \
+                spec.get("controls", [])
+            key = inv["config"] if inv["kind"] == "census" else inv["kani"]
+            if not spec.get("all") and key not in wanted:
+                ignored.append(f"{src['label']}: {inv['rel']}")
+                continue
+            inv["source"] = src["label"]
+            included.append(inv)
+        if spec.get("discover"):
+            found = glob.glob(os.path.join(src["root"], "**", "std-partitions.tsv"),
+                              recursive=True)
+            if not found:
+                orphans.append(f"{src['label']}: no std-partitions.tsv from the discovery")
+            for path in found:
+                with open(path, encoding="utf-8", newline="") as handle:
+                    for rec in csv.DictReader(handle, delimiter="\t"):
+                        std_part[rec["harness"]] = rec["std_partition"]
+
+    rows, summaries = [], []
+    shards_by_config, source_by_config, resources_by = {}, {}, {}
+    requested = {}
+    for inv in included:
+        req, summary = inv["request"], inv["summary"]
+        if inv["rows"] is not None and summary is None:
+            orphans.append(f"{inv['rel']}/results.csv has no summary.json; its rows count as "
+                           "failed identity")
+        if summary is not None and inv["rows"] is None:
+            orphans.append(f"{summary.get('invocation', inv['rel'])}: summary.json without "
+                           "results.csv")
+        if summary is not None:
+            summary = dict(summary, source=inv["source"])
+            if inv["kind"] == "control":
+                fresh = recompute_control(inv, configs)
+                if fresh is not None:
+                    summary["control"], summary["control_recomputed"] = fresh, True
+            summaries.append(summary)
+        res = request_resources(req) if req else {}
+        for row in inv["rows"] or []:
+            for key, value in res.items():
+                if row.get(key) in (None, ""):
+                    row[key] = value
+            row["source"] = inv["source"]
+            rows.append(row)
+        if checked:
+            identity += invocation_identity(inv, configs, names)
+        if inv["kind"] == "census":
+            config = inv["config"]
+            source_by_config.setdefault(config, inv["source"])
+            if req:
+                shards_by_config[config] = int(req.get("shards", 1))
+                for item in req.get("harnesses", []):
+                    requested.setdefault((config, item["harness"]), []).append(inv["name"])
+            entry = resources_by.setdefault(config, {"source": set(), "invocations": 0,
+                                                     "jobs": set(), "rss_cap_kib": set(),
+                                                     "shards": set(), "memguard": set()})
+            entry["source"].add(inv["source"])
+            entry["invocations"] += 1
+            if req:
+                entry["jobs"].add(str(res["jobs"]))
+                entry["rss_cap_kib"].add(str(res["rss_cap_kib"]))
+                entry["shards"].add(str(req.get("shards", 1)))
+                entry["memguard"].add(str(req.get("memguard_min_available_kib") or "none"))
+    coverage = {}
+    for config in configs["configs"]:
+        got = {h for (c, h) in requested if c == config}
+        coverage[config] = len(got)
+    for (config, harness), invs in sorted(requested.items()):
+        if len(invs) > 1:
+            identity.append(f"{config}: {harness} requested by {', '.join(invs)}")
+    if checked:
+        tools = {}
+        for summary in summaries:
+            if summary.get("tools"):
+                tools.setdefault(summary.get("kani"), set()).add(
+                    json.dumps(summary["tools"], sort_keys=True))
+        for kani, seen in sorted(tools.items()):
+            if len(seen) > 1:
+                identity.append(f"Kani {kani}: tool versions differ across invocations: "
+                                + " vs ".join(sorted(seen)))
+
+    rows, problems = complete_census_rows(rows, summaries, configs, harness_rows,
+                                          shards_by_config, source_by_config)
     problems = orphans + problems
-    std_part = {}
-    for path in glob.glob(os.path.join(args.input, "**", "std-partitions.tsv"), recursive=True):
-        with open(path, encoding="utf-8", newline="") as handle:
-            for rec in csv.DictReader(handle, delimiter="\t"):
-                std_part[rec["harness"]] = rec["std_partition"]
     baseline = {}
     if args.baseline_a:
         with open(args.baseline_a, encoding="utf-8", newline="") as handle:
             for rec in csv.DictReader(handle, delimiter="\t"):
                 baseline[rec["harness"]] = rec
     os.makedirs(args.out, exist_ok=True)
-    fields = CSV_FIELDS + ["identity_ok", "std_partition", "a_outcome", "a_verification_time_s"]
+    fields = CSV_FIELDS + ["source", "identity_ok", "std_partition", "a_outcome",
+                           "a_verification_time_s"]
     with open(os.path.join(args.out, "ub-census.csv"), "w", encoding="utf-8",
               newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -819,33 +1329,59 @@ def cmd_aggregate(args):
             row["a_verification_time_s"] = base.get("verification_time_s", "")
             writer.writerow({k: row.get(k, "") for k in fields})
     write_json(os.path.join(args.out, "summaries.json"), summaries)
+    meta = {"schema": "ch8-ub-census-aggregate-v1", "proof_credit": "NONE",
+            "identity_checked": checked, "cross_run_ok": checked and not identity,
+            "identity_problems": identity, "ignored": ignored, "coverage": coverage,
+            "sources": [{"label": s["label"], "root": os.path.relpath(s["root"], args.out),
+                         "census_configs": s["spec"].get("census_configs"),
+                         "controls": s["spec"].get("controls"),
+                         "discover": s["spec"].get("discover"),
+                         "head_sha": s["spec"].get("head_sha")} for s in sources],
+            "resources": {c: {k: (sorted(v) if isinstance(v, set) else v) for k, v in e.items()}
+                          for c, e in resources_by.items()}}
+    write_json(os.path.join(args.out, "aggregate.json"), meta)
     with open(os.path.join(args.out, "SUMMARY.md"), "w", encoding="utf-8") as handle:
-        handle.write(render_summary(rows, summaries, baseline, std_part, problems))
+        handle.write(render_summary(rows, summaries, baseline, std_part, problems, meta))
     n_census = sum(r["partition"] != "0" for r in rows)
     print(f"aggregated {n_census} census rows ({len(census_counted(rows))} counted) and "
-          f"{len(rows) - n_census} control rows from {len(summaries)} invocations")
-    return 0
+          f"{len(rows) - n_census} control rows from {len(summaries)} invocations; "
+          f"{len(ignored)} ignored; cross-run identity "
+          f"{'not checked' if not checked else 'OK' if not identity else 'FAILED'}")
+    for problem in identity:
+        print(f"identity: {problem}", file=sys.stderr)
+    return 1 if checked and identity else 0
 
 
 SUMMARY_COLUMNS = ["VERIFIED", "FAILED", "UNSUPPORTED", "FAILED_NO_CHECK", "TIMEOUT", "OOM_CAP",
-                   "OOM_OTHER", "CRASH", "NOT_RUN"]
+                   "OOM_GUARD", "OOM_OTHER", "CRASH", "NOT_RUN"]
 
 
 def summary_bucket(row):
     if row["outcome"] == "OOM":
-        return "OOM_CAP" if row.get("oom_source") == "CENSUS_RSS_CAP" else "OOM_OTHER"
+        return {"CENSUS_RSS_CAP": "OOM_CAP",
+                "CENSUS_MEMGUARD": "OOM_GUARD"}.get(row.get("oom_source"), "OOM_OTHER")
     return row["outcome"]
 
 
-def render_summary(rows, summaries, baseline, std_part, problems=()):
+def gib(kib_values):
+    out = []
+    for value in sorted(kib_values):
+        out.append(f"{int(value) / 1048576:.1f}" if str(value).isdigit() else str(value))
+    return ", ".join(out)
+
+
+def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
+    meta = meta or {}
     census = census_counted(rows)
     excluded = [r for r in rows if r["partition"] != "0" and r.get("identity_ok") == "false"]
     configs = sorted({r["config"] for r in rows if r["partition"] != "0"})
     lines = ["# SmallSort UB census", "", "Diagnostic, proof_credit=NONE. Counts use only rows "
              "whose invocation passed the identity checks; controls are listed separately. "
-             "OOM_CAP is the census per-process CBMC cap, which the organizer CI does not have. "
-             "OOM_OTHER can also come from two CBMC processes together exhausting the runner "
-             "at --jobs=2; check memavailable.tsv of that invocation.",
+             "OOM_CAP is the census per-process CBMC RSS cap of that config (see Sources), which "
+             "the organizer CI does not have. OOM_GUARD is a CBMC killed by the census memguard "
+             "when MemAvailable fell below its floor. OOM_OTHER is any other out-of-memory exit; "
+             "it can also come from two CBMC processes together exhausting the runner at "
+             "--jobs=2; check memavailable.tsv of that invocation.",
              "", "| Config | Kani | " + " | ".join(SUMMARY_COLUMNS) + " | Excluded | VT sum s |",
              "| --- | --- | " + " | ".join("---:" for _ in SUMMARY_COLUMNS) + " | ---: | ---: |"]
     for config in configs:
@@ -856,6 +1392,40 @@ def render_summary(rows, summaries, baseline, std_part, problems=()):
                      " | ".join(str(sum(summary_bucket(r) == c for r in sel))
                                 for c in SUMMARY_COLUMNS) +
                      f" | {sum(r['config'] == config for r in excluded)} | {vt:.1f} |")
+    if meta.get("sources"):
+        lines += ["", "## Sources and resources", "",
+                  "| Config | Source | Invocations | --jobs | RSS cap GiB | Shards per partition "
+                  "| Memguard floor KiB |", "| --- | --- | ---: | --- | --- | --- | --- |"]
+        for config, e in sorted(meta.get("resources", {}).items()):
+            lines.append(f"| {config} | {', '.join(e['source'])} | {e['invocations']} | "
+                         f"{', '.join(e['jobs'])} | {gib(e['rss_cap_kib'])} | "
+                         f"{', '.join(e['shards'])} | {', '.join(e['memguard'])} |")
+        lines.append("")
+        for src in meta["sources"]:
+            lines.append(f"- {src['label']}"
+                         + (f" (head {src['head_sha']})" if src.get("head_sha") else "")
+                         + f": census {', '.join(src['census_configs'] or []) or 'none'}; "
+                         f"controls {', '.join(src['controls'] or []) or 'none'}; discovery "
+                         f"{'yes' if src['discover'] else 'no'}")
+        lines += ["", "## Cross-run identity", ""]
+        if not meta.get("identity_checked"):
+            lines.append("Not checked (no run request given).")
+        elif not meta.get("identity_problems"):
+            lines.append("OK: every selected invocation names the census Std commit (controls: "
+                         "the control commit) and the Kani commit and flags of configs.json, "
+                         "passed its own identity checks, no harness is requested twice for a "
+                         "config, every requested harness is in harnesses.tsv, and each Kani "
+                         "reports one tool set.")
+        else:
+            lines.append("FAILED:")
+            lines += [f"- {p}" for p in meta["identity_problems"]]
+        lines.append("")
+        lines.append("Harnesses requested per config (of 247): " + ", ".join(
+            f"{c} {n}" for c, n in sorted(meta.get("coverage", {}).items())))
+        if meta.get("ignored"):
+            lines += ["", f"Ignored artifacts (not selected for their source): "
+                      f"{len(meta['ignored'])}"]
+            lines += [f"- {i}" for i in meta["ignored"][:40]]
     lines += ["", "## VT by standard CI partition (Ubuntu, s)", "",
               "| Config | " + " | ".join(f"p{p}" for p in range(1, 5)) + " |",
               "| --- | " + " | ".join("---:" for _ in range(4)) + " |"]
@@ -875,27 +1445,34 @@ def render_summary(rows, summaries, baseline, std_part, problems=()):
     for r in sorted(census, key=lambda r: (r["config"], r["harness"])):
         if r["outcome"] != "VERIFIED":
             desc = (r["failed_id"] + " " + r["failed_description"]).strip().replace("|", "\\|")
+            outcome = summary_bucket(r) if r["outcome"] == "OOM" else r["outcome"]
             lines.append(f"| {r['config']} | `{r['harness'].split('::verify::')[-1]}` | "
-                         f"{r['outcome']} | {desc[:160]} | {r['failed_location']} | "
+                         f"{outcome} | {desc[:160]} | {r['failed_location']} | "
                          f"{r['issue_hint']} | {r['verification_time_s']} |")
     lines += ["", "## Above 120 s VT", ""]
     for r in sorted(census, key=lambda r: -float(r["verification_time_s"] or 0)):
         if float(r["verification_time_s"] or 0) > 120:
             lines.append(f"- {r['config']} `{r['harness']}` {r['outcome']} "
                          f"{r['verification_time_s']} s, RSS {r['cbmc_peak_rss_kib']} KiB")
-    lines += ["", "## Controls", "", "| Invocation | Identity | Root | Outcome | Verdict | Failed "
-              "| Exactly one | Location |", "| --- | --- | --- | --- | --- | ---: | --- | --- |"]
-    for summary in sorted(summaries, key=lambda s: s["invocation"]):
+    lines += ["", "## Controls", "", "A mutant matches when it FAILED and every failed check is "
+              "of the expected UB class at its marked read line; one read can raise several "
+              "such checks.", "",
+              "| Invocation | Source | Identity | Root | Outcome | Verdict | Failed | "
+              "All failed expected | Failed checks | Location |",
+              "| --- | --- | --- | --- | --- | --- | ---: | --- | --- | --- |"]
+    for summary in sorted(summaries, key=lambda s: (s["invocation"], s.get("source", ""))):
         for root, v in sorted((summary.get("control") or {}).items()):
-            lines.append(f"| {summary['invocation']} | "
+            ids = ", ".join(i.split("::")[-1] for i in v.get("failed_ids") or [])
+            lines.append(f"| {summary['invocation']} | {summary.get('source', '')} | "
                          f"{'ok' if summary.get('identity_ok') else 'FAILED'} | {root} | "
                          f"{v['outcome']} | {v['verdict']} | {v['n_failed']} | "
-                         f"{v.get('exactly_one_failed_check', '')} | {v['failed_location']} |")
+                         f"{v.get('all_failed_expected', '')} | {ids} | "
+                         f"{v['failed_location']} |")
     lines += ["", "## Invocation problems", ""]
     for problem in problems:
         lines.append(f"- aggregate: {problem}")
-    for summary in sorted(summaries, key=lambda s: s["invocation"]):
-        if summary["problems"]:
+    for summary in sorted(summaries, key=lambda s: (s["invocation"], s.get("source", ""))):
+        if summary.get("problems"):
             lines.append(f"- {summary['invocation']}: " + "; ".join(summary["problems"]))
     return "\n".join(lines) + "\n"
 
@@ -906,6 +1483,7 @@ def main(argv=None):
     p = sub.add_parser("prepare")
     p.add_argument("--config", required=True)
     p.add_argument("--partition", type=int, required=True)
+    p.add_argument("--shard", type=int, default=1)
     p.add_argument("--std", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_prepare)
@@ -921,9 +1499,18 @@ def main(argv=None):
     p.set_defaults(func=cmd_std_identity)
     p = sub.add_parser("gate")
     p.add_argument("--ref", required=True)
+    p.add_argument("--github-output", default="")
     p.set_defaults(func=cmd_gate)
     p = sub.add_parser("stamp")
     p.set_defaults(func=cmd_stamp)
+    p = sub.add_parser("memguard")
+    p.add_argument("--out", required=True)
+    p.add_argument("--min-available-kib", type=int, default=0)
+    p.add_argument("--interval", type=float, default=1.0)
+    p.add_argument("--tsv-every", type=float, default=5.0)
+    p.add_argument("--print-every", type=float, default=60.0)
+    p.add_argument("--once", action="store_true")
+    p.set_defaults(func=cmd_memguard)
     p = sub.add_parser("collect")
     p.add_argument("--out", required=True)
     p.add_argument("--metadata-root", default="")
@@ -938,6 +1525,11 @@ def main(argv=None):
     p.add_argument("--input", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--baseline-a", default="")
+    p.add_argument("--request", default="", help="RUN-REQUEST.json: select by run/reuse and "
+                   "check cross-run identity")
+    p.add_argument("--reuse-root", default="", help="<run_id>/artifacts and <run_id>/run.json "
+                   "of each reused run")
+    p.add_argument("--run-id", default="", help="this run's id, for the source labels")
     p.set_defaults(func=cmd_aggregate)
     args = parser.parse_args(argv)
     try:

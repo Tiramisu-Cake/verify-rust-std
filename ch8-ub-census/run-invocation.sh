@@ -5,8 +5,10 @@
 #
 # The invocation dir holds request.json, kani-args.txt (one argument per line) and env.sh
 # (KANI_TOML_FILE/KANI_REPO_URL for a non-pin Kani). WORKER_INDEX/WORKER_TOTAL stay unset, so
-# run-kani.sh takes its single-command path with our explicit --harness list. The script always
-# exits 0 after recording run-kani.sh's exit status; collect decides what the data mean.
+# run-kani.sh takes its single-command path with our explicit --harness list. That path ignores
+# KANI_JOBS; the --jobs=N in kani-args.txt (request.json "jobs") limits parallel CBMC processes.
+# The script always exits 0 after recording run-kani.sh's exit status; collect decides what the
+# data mean.
 set -euo pipefail
 
 std=$(realpath "$1")
@@ -30,12 +32,11 @@ rm -rf "$std/result_output_dir" "$out/result_output_dir"
 mkdir -p "$out/result_output_dir"
 ln -s "$out/result_output_dir" "$std/result_output_dir"
 
-( while :; do
-    printf '%s %s %s\n' "$(date +%s)" \
-      "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" \
-      "$(awk '{print $1}' /proc/loadavg)"
-    sleep 5
-  done ) > "$out/memavailable.tsv" &
+# memavailable.tsv every 5 s, a memory line in the job log every 60 s (it survives a runner that
+# dies before the upload), and the floor: below memguard_min_available_kib of free memory the
+# largest live CBMC is killed, so the runner keeps enough memory to record and upload results.
+python3 -I "$here/census.py" memguard --out "$out" \
+  --min-available-kib "$(jq -r '.memguard_min_available_kib // 0' "$out/request.json")" &
 sampler=$!
 
 {

@@ -65,9 +65,17 @@
   "census": {
     "partitions": 4,
     "assignment": "round-robin over harnesses.tsv order: partition = index mod 4 + 1",
+    "shards": 2,
+    "shard_assignment": "within a partition, by position in its harnesses.tsv order: shard = position mod shards + 1",
     "jobs": 2,
     "harness_timeout": "600s",
-    "rss_cap_kib": 13631488
+    "rss_cap_kib": 6291456,
+    "runner_cap_budget_kib": 12582912,
+    "memguard_min_available_kib": 1048576,
+    "attempt1": {
+      "run_id": 46909974898,
+      "note": "all five configs ran unsharded with jobs 2, rss_cap_kib 13631488 and no memguard; every invocation's request.json records what it ran with"
+    }
   },
   "controls": {
     "roots": {
@@ -77,6 +85,10 @@
       "uninit_mut": {"harness": "slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04_unwritten", "class": "uninit", "mutant": true}
     },
     "read_markers": {"validity": "// ub-census-read: valid", "uninit": "// ub-census-read: uninit"},
+    "expected_checks": {
+      "validity": {"class": "safety_check", "description": "^Undefined Behavior: Invalid value of type "},
+      "uninit": {"class": "safety_check", "description": "^Undefined Behavior: Reading from an uninitialized pointer of type "}
+    },
     "jobs": {
       "pin": [
         {"id": "pin-off", "flags": [], "roots": ["valid_pos", "valid_mut", "uninit_pos", "uninit_mut"]},
