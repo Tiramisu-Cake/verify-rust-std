@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** (база A и финальная сводка: [раздел](#база-a); попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (воспроизведения ARGBUF и CLOSURE: [раздел](#воспроизведения); база A и финальная сводка: [раздел](#база-a); попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -613,3 +613,129 @@ bash ch8-ub-census/final-with-a.sh 46949698771 /root/ch8-artifacts/ub-census-fin
 - **macOS** не измеряется: по заданию только Ubuntu.
 - **Время и соседство.** Census идёт на свежих раннерах. Сравнение с A по партициям — оценка стоимости флага, а не точное измерение.
 - **Kani main.** К 2026-12-02 Kani main ушёл вперёд (`02261a064d`). V1/V2 намеренно сидят на `8c6dba5935` с 11-21, как в REV2 repin. В отчётах это «Kani main `8c6dba5935` с nightly-2026-11-21» с отдельными commit/tree кандидата.
+
+## Воспроизведения
+
+**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 1, как перепроверка ITER/SELECT 26.11. [Задание](UB-CENSUS-733-REPRO-TASK.md) · [Черновики и группы](UB-CENSUS-733-CLASSIFY.md#черновики-воспроизведений-класс-б)
+
+Пакет для одного Ubuntu job. Он запускает шесть standalone harness из черновиков ARGBUF и CLOSURE, каждый OFF и ON (`-Z uninit-checks`), всего 12 корней. Путь тот же, что у run `45842925562`: control `5ff3ce8735`, триггер в `uninit-ci/ch8-q-pilot-v1` форка `Tiramisu-Cake/kani`, Kani — голова kani5196 `1c6e63b1f7` с `nightly-2026-11-23`. Голова PR на 2026-12-02 та же (`gh api`, только чтение).
+
+### Коммиты
+
+| Поле | Значение |
+| --- | --- |
+| Worktree | `/root/kani-ch8-kani5196-argbuf-closure-control-20261202` |
+| Control branch | `ch8-kani5196-argbuf-closure-control` |
+| Control commit | `dc0a9ce0d53937c57cc510a35463642fe659fee5` |
+| Control parent | `5ff3ce873558c80003b32851bc2223988f098ca4` (перепроверка ITER/SELECT) |
+| Control tree | `427077ba9a00908a2170ee2beb629ab74700046b` |
+| Review-trigger branch | `ch8-kani5196-argbuf-closure-review-trigger` |
+| Review-trigger commit | `a6f0f5ecd434652a523f23580bd033efc720fadf` (`[skip ci]`) |
+| Review-trigger tree | `427077ba9a00908a2170ee2beb629ab74700046b` |
+| Единственный родитель review-trigger | `467af9cb8dba0e3be78a8d7d07672a1943c4806b` |
+| Author и committer | `Tiramisu-Cake <igkharin@gmail.com>` |
+| SHA-256 `CI-REQUEST.json` | `39b7b8f431dc1b96e00d95dacf9249d8640c20c62560f2004f7b54f0830b8bf5` |
+| SHA-256 `fixtures/argbuf.rs` | `a4b65bf44316066427f2c1d0a417d2231afa961c68c5182ca25abcbe7a95fb34` |
+| SHA-256 `fixtures/closure.rs` | `716d131e94e3d1d9b24321a593806dfcece80601acf03c8d94d581b525f13638` |
+| Tool | `feliperodri/kani` `1c6e63b1f786612b7302df6c94abe5248906de12`, tree `724e184dc3978a7c2f08059a556eb1a291ca3b7f`, `nightly-2026-11-23`, CBMC 6.11.0, Kissat 4.0.1, CaDiCaL — без изменений |
+
+Push не было. В payload 37 SHA-256: прежние 35 плюс две новые фикстуры. Инвентарь tool (41 файл) не менялся.
+
+**Что изменено относительно `5ff3ce8735`.** Только roster и то, что от него зависит:
+
+- `fixtures/argbuf.rs`, `fixtures/closure.rs` — новые. `iter.rs`, `select.rs`, `slice.rs` и канарейки остаются в дереве с прежними хэшами, но не запускаются.
+- `diag_request.py` — 12 корней, `roster_seconds` 1 464, `job_margin_seconds` 666.
+- `native_binding.py` — шесть новых пар добавлены в список известных как anchor-only. Binder для них сохраняет fixture anchors, rooted call edges, `operation_links` и guards и пишет `typed_binding=MANUAL`. Typed callee для новых отчётов не заданы, их привязка — ручная, после run. Для прежних пар поле равно `PREPARED`, логика не менялась.
+- Workflow: только имя шага collection.
+- Тесты: roster, часы, синтетический прогон 12 корней (timeout на `CLOSURE-ON`, нативный exit 1 на `ARGBUF-ON`), observer-тест на паре ARGBUF, cap-тест на ARGBUF, новый тест anchor-only binder.
+
+### Правки черновиков до прогона
+
+1. **Edition 2015.** Kani не передаёт `--edition` для standalone-файла (в `kani-driver` нет такого аргумента). Поэтому, как в `iter.rs`/`select.rs`, в начале стоит `extern crate core;`. На захват в замыканиях edition здесь не влияет: `|i| input[i]` захватывает `&[u8; 2]` в обеих.
+2. **Цикл ARGBUF записан так, как его раскрывает `for`:** `let mut iter = IntoIterator::into_iter([0usize, 1]); while let Some(offset) = iter.next() { … }`. Причина — rustfmt `nightly-2026-11-19` переносит комментарий-маркер после `{` у `for`. Писать `for offset in iter` нельзя: это добавило бы вызов тождественного `IntoIterator::into_iter` для `IntoIter`, а он тоже передаёт union через возврат. Аргументы `select_unpredictable` вынесены в локальные указатели, чтобы вызов уместился в строку с маркером. Значения 17/43 те же, через константы.
+3. **Контроль `captured_ref_by_value_call` дополнен `MaybeUninit::<u8>::write`.** Delayed UB ставит проверки только при непустом наборе целей (`delayed_ub/mod.rs`, `transform`). Цели — `copy`-интринсики и касты указателей между раскладками, которые `tys_layout_equal_to_size` не признаёт равными (`initial_target_visitor.rs`). Для указателя на union (`MaybeUninit`) она всегда возвращает `false` (`ty_layout.rs`, ветка `PointeeLayout::Union`). Поэтому в `from_fn` цель есть: `MaybeUninit::write` → `assume_init_mut` → `as_mut_ptr` (`self as *mut _ as *mut T`). В черновике у этого контроля нет ни `MaybeUninit`, ни копий, то есть нет и целей. Его SUCCESS не отличил бы «нужен путь `from_fn`» от «delayed UB вообще не включился». `slot.write(0)` даёт ту же цель (`MaybeUninit<u8>::as_mut_ptr`), не связанную с замыканием.
+4. Во всех harness добавлены `kani::cover!` на выходе и маркеры `// @…` для anchors. `assert!` — по одному на строку.
+
+### Roster и argv
+
+Корни идут в этом порядке. ON отличается от OFF только `-Z uninit-checks` перед `--cbmc-args`.
+
+| Пара | Fixture | Harness | Anchors (строки) | Ожидание OFF / ON в request |
+| --- | --- | --- | --- | --- |
+| `ARGBUF` | `argbuf.rs` | `select_then_iter_by_value` | `argbuf_select` 18, `argbuf_into_iter` 20 | `SUCCESS` / `MEASURE` |
+| `ARGBUF-ITER` | `argbuf.rs` | `iter_by_value_alone` | `alone_into_iter` 34 | `SUCCESS` / `MEASURE` |
+| `ARGBUF-IF` | `argbuf.rs` | `if_then_iter_by_value` | `if_select` 48, `if_into_iter` 50 | `SUCCESS` / `MEASURE` |
+| `CLOSURE` | `closure.rs` | `from_fn_captured_ref` | `capture_from_fn` 12 | `SUCCESS` / `MEASURE` |
+| `CLOSURE-NOCAP` | `closure.rs` | `from_fn_no_capture` | `nocapture_from_fn` 20 | `SUCCESS` / `SUCCESS` |
+| `CLOSURE-CALL` | `closure.rs` | `captured_ref_by_value_call` | `call_closure` 32, `call_target` 36, `call_pass` 37 | `SUCCESS` / `MEASURE` |
+
+```
+{launcher} {fixture} -Z unstable-options -Z export-json --export-json {export}
+  --harness <harness> --exact --jobs=1 --output-format=regular --verbose --keep-temps
+  --default-unwind 16 --harness-timeout 60s [-Z uninit-checks] --cbmc-args --object-bits 12
+```
+
+Аргументы черновиков (`--harness <name> --exact --default-unwind 16 -Z uninit-checks --cbmc-args --object-bits 12`) сохранены. Остальное — штатные флаги пакета 26.11: export, regular-вывод, `--keep-temps`, timeout 60 с, сторож 90 с. Standalone, stock sysroot, штатные safety/unwind checks.
+
+### Ожидания до прогона
+
+**OFF, все шесть:** `SUCCESS`, все `assert!` SUCCESS, все covers SATISFIED. Иначе `EXPECTED_CONTROL_NOT_EXERCISED` в checks, и разбор этой пары невозможен.
+
+**ARGBUF-ON (`select_then_iter_by_value`)** — VERIFICATION FAILED, три группы отказов:
+- SELECT: `std::mem::transmute_neo::<std::mem::MaybeUninit<*const u64>, *const u64>.safety_check.1` «`*const MaybeUninit<*const u64>`», `core/src/mem/mod.rs:1279:14`. Так же, как SELECT-ON в `45842925562`.
+- ITER: `std::ptr::read::<usize>.safety_check.1` «`*const usize`» и `.4` «`usize`», `core/src/ptr/mod.rs:1763:9`.
+- ARGBUF: одна проверка `kani::mem_init::load_argument::<32, …PolymorphicIter<[MaybeUninit<usize>; 2]>>.assertion.1` «the argument buffer holds an argument of another size». Место — `library/kani/src/lib.rs` (`kani_core::kani_lib!(kani)`), а не `lib.rs:365` (`kani_lib!(core)`) из переписи.
+- `assert!` на `:24` и `:25`, чтение `*picked` и обе covers — SUCCESS / SATISFIED.
+
+Путь по исходнику `1c6e63b1f7`. Fallback-тело интринсика `select_unpredictable` на `Return` с union-типом делает `StoreArgument` номер 0 размером 8 (`uninit_visitor.rs`, ветка `TerminatorKind::Return if has_union_bytes`). Вызывающий `hint::select_unpredictable` для интринсика `LoadReturnValue` не ставит (ветка `Intrinsic::Unimplemented … if !uses_kani_model` пуста). Запись сохраняется на пути, где недетерминированные `store_argument` при `assume_init` в `hint.rs` и при `new_unchecked` внутри `into_iter` не сохранили своё (`should_store = any()`, `mem_init.rs`). Тогда `LoadReturnValue` результата `new_unchecked` (номер 0, размер 32) находит запись размера 8, и assertion падает (`load_argument`, `mem_init.rs:586–596`). Буфер после этого сбрасывается, поэтому второй такой отказ не ожидается.
+
+**ARGBUF-ITER-ON** — только ITER: две `ptr::read::<usize>`. `load_argument` нет.
+**ARGBUF-IF-ON** — только ITER. Чтение `*picked` SUCCESS, как `select.rs:22` в SELECT-INIT. `load_argument` и `transmute_neo` нет.
+
+Решение по ARGBUF: **REPRODUCED**, если `load_argument…assertion.1` есть только в ARGBUF-ON. Если он есть и в ARGBUF-IF-ON, устаревшая запись идёт не от `select_unpredictable`, и гипотеза неверна. Если его нет и в ARGBUF-ON, пример не воспроизводит перепись (**NOT_REPRODUCED**). Тогда недостающее условие — в маршрутах sort4/sort8, и следующий шаг — фикстура ближе к `sort4_stable`.
+
+**CLOSURE-ON (`from_fn_captured_ref`)** — гипотеза: VERIFICATION FAILED с одной проверкой в `from_fn_captured_ref::{closure#0}`, `safety_check` «Reading from an uninitialized pointer of type `&[u8; 2]`», место `closure.rs:12`. Это `CheckRef` delayed UB на захваченной ссылке, а не на элементах. `assert!` `:13` и cover — SUCCESS / SATISFIED.
+
+Уверенность ниже, чем у ARGBUF. По исходнику установлено, что цель delayed UB в пути `from_fn` есть (правка 3). Не установлено, свяжет ли points-to-анализ окружение замыкания с этой целью без SmallSort. Анализ нечувствителен к полям и контексту (`instrumentation_visitor.rs`), а в переписи целей было много: `copy_nonoverlapping` SmallSort. Возможен SUCCESS. Тогда минимальный пример неполон, и следующий шаг — вариант с `copy_nonoverlapping` в отдельный буфер.
+
+**CLOSURE-NOCAP-ON** — SUCCESS. Окружение нулевого размера, проверять нечего. Так же вели себя бесзахватные замыкания в переписи, в том числе в том же `network_u8_n9`.
+
+**CLOSURE-CALL-ON** разделяет механизм:
+- SUCCESS при отказе CLOSURE-ON — нужен именно путь `from_fn` (`wrap_mut_1`, `try_from_fn_erased`, буфер `[MaybeUninit<u8>; 2]`);
+- тот же отказ «`&[u8; 2]`» в `captured_ref_by_value_call::{closure#0}` — `from_fn` не нужен: хватает захваченной ссылки, вызова через `&mut F` и любой цели delayed UB.
+
+Если CLOSURE-NOCAP-ON упадёт или CLOSURE-ON упадёт на типе элемента `u8`, механизм отличается от переписи. Это записывается отдельно.
+
+Отдельные исходы при разборе: живой unsupported guard, cutoff по 60/90 с, недостижимость anchor. Привязку отчётов к anchors проверять вручную по `regular.json`/`stock-export.json` и `binding.json` (`operation_links`, rooted edges). `trace_available` без шагов причинности не даёт.
+
+### Время
+
+Run `45842925562` на том же tool и runner занял 6 мин: зависимости 1 мин, сборка 4,5 мин, восемь корней 13 с. Здесь ожидается 6–7 мин, корни — до минуты. Пакет держит прежний бюджет: job 75 мин (4 500 с), setup и сборка до 1 800 с, слот корня `90+3+6+15+8=122` с, 12 слотов — 1 464 с, финализация и upload 540 с, резерв запуска 30 с, запас `4500−1800−1464−540−30=666` с. Память 8 GiB child / 12 GiB outer, резерв 2 GiB. Проекция 4 MiB на корень, артефакт 72 MiB (12 × 4 = 48 MiB). Синтетические тесты на CI: локально 21 с против 14 с у пакета 26.11, там шаг занял 5 с при лимите 2 мин.
+
+### Локальные проверки
+
+| Проверка | Результат |
+| --- | --- |
+| Чистый shallow-клон review-trigger, глубина 3 | `diagnostic.py validate` прошёл. Проверены event, ref, attempt, SHA, единственный родитель, ровно 18 изменённых путей, 37 хэшей payload, 7 фикстур, selector, атрибуты, anchors, covers, assertions. Отклонены `workflow_dispatch`, чужой ref, attempt 2 и чужой SHA. |
+| Чистая копия tool `1c6e63b1f7` (shared clone) | `diagnostic.py check-source` прошёл: commit, tree, `nightly-2026-11-23`, 41 SHA-256, хэши канареек. |
+| Синтетические тесты из клона | `ch8-kani5196-diag-control` — 27 OK (было 26, плюс anchor-only binder). `ch8-kani5196-control` — 28 OK, `ch8-q-pilot-control` — 14 OK. |
+| rustfmt `nightly-2026-11-19` | `kani-fmt-check.sh` по control-коммиту: `argbuf.rs`, `closure.rs` — `FMT_OK`. |
+| Статика | YAML: один job, `ubuntu-24.04`, 75 мин. `bash -n` для 7 run-блоков, AST всех `*.py`. `git diff --check` для control и trigger. Изменение workflow — только имя шага. |
+
+Cargo, rustc, Kani и CBMC локально не запускались. Push, Actions variables и сообщений в трекерах не было.
+
+### Запуск (координатор, после ревью)
+
+Как в [GO 26.11](kani5196-uninit-smallsort-20261122/DIAG-RECHECK-GO.md):
+1. Создать trigger без `[skip ci]` с tree `427077ba9a…` и единственным родителем `467af9cb8d…`. Сверить tree и parent.
+2. Убедиться, что в concurrency-группе `ch8-s2-fork` нет идущего run.
+3. Push этого SHA в `Tiramisu-Cake/kani` `refs/heads/uninit-ci/ch8-q-pilot-v1`. Это force: сейчас там `1232c7149c` (REV2 N12-N14 package 5), у него тот же родитель.
+4. В опубликованном `index.json` сверить trigger SHA, tree, parent и request SHA-256 `39b7b8f4…`.
+
+Артефакт: `ch8-kani5196-diag-<run_id>-1`, хранение 7 дней. Строка ledger (Item 1): «kani5196 ARGBUF/CLOSURE reproducers on 1c6e63b1f7 (nightly-2026-11-23), Ubuntu-only, twelve standalone roots (ARGBUF/ARGBUF-ITER/ARGBUF-IF/CLOSURE/CLOSURE-NOCAP/CLOSURE-CALL × OFF/ON); control dc0a9ce0d5 (tree 427077ba9a, parent 5ff3ce8735); review-trigger a6f0f5ecd4, sole parent 467af9cb8d; request SHA-256 39b7b8f431».
+
+### Известные пробелы
+
+- Typed-привязки новых отчётов в binder нет (`typed_binding=MANUAL`). Привязка — ручная, по месту проверки, функции и anchors.
+- Nightly отличается от переписи: в U2 был `b66a0ebef3` = `1c6e63b1f7` с `nightly-2026-11-21`. Номера строк std и имя крейта модели (`kani` против `core`) будут другими. Механизм от этого не зависит.
+- Ожидание CLOSURE-ON — гипотеза (см. выше). Ожидания ARGBUF выведены из исходника, трассой не подтверждены.
