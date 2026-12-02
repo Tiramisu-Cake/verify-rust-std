@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** (FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -389,6 +389,124 @@ M не менялся. Поверх W — коммит W1 `8ab8ab9c62` (толь
 `test_census.py` в gate не входит; на W3b его SHA-256 `99c09a0885a0e85b909da4831f8d1021566800e8797bae53c8e56592a8c73d07`.
 
 Порядок запуска попытки 2 — как в FIX3, с заменой: push W3b `8e6b9d7af2` (fast-forward от `906c3338a4`, `[skip ci]`), затем T2b `fc52e085d6`. W3 `0a897a1de9` входит в историю W3b; T2 `fc0be60908` не пушить. В строке ledger: workflow fix `0a897a1de9` + `8e6b9d7af2`, trigger `fc52e085d6`.
+
+## Попытка 3
+
+[Задание](UB-CENSUS-733-CLASSIFY-TASK.md) · [разбор не-VERIFIED U/U2](UB-CENSUS-733-CLASSIFY.md) · попытка 3: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2**
+
+Попытка 2 (run `46932516397`, trigger `fc52e085d6`, `success`) дала U и U2 полностью, без гибели раннеров. Не досчитаны 95 строк: U — 22 OOM_CAP и 2 TIMEOUT, U2 — 37 OOM_CAP, 31 OOM_GUARD и 3 TIMEOUT. Это 71 harness. Пики и времена — в [разделе OOM и TIMEOUT разбора](UB-CENSUS-733-CLASSIFY.md#oom-и-timeout). Попытка 3 перезапускает только эти строки, по одному CBMC на раннер с капом 13 GiB. Остальное сводка берёт из двух прошлых прогонов.
+
+### Коммиты
+
+| Слой | Commit | Tree | Что |
+| --- | --- | --- | --- |
+| Ветка `ci/ch8-ub-census-20261202`, локально подтянута | `fc52e085d644053ccf6fc5f2df2949bd7fa93efc` | `f51c1aaf8f` | T2b попытки 2, уже в origin (`git merge --ff-only origin/…`) |
+| Workflow **W4**, локально | `dd6ad3f0cfa9fdbf308ad8c727fd137d8013e48c` | `73b7120fcb29775766d78621f94c579820a7184b` | fast-forward от `fc52e085d6`; только `.github/workflows/ch8-ub-census.yml` и `ch8-ub-census/` (`census.py`, `configs.json`, `RUN-REQUEST.json` с `go=false`, `test_census.py`); `[skip ci]`; голова ветки |
+| Trigger **T3**, локально | `0335a2d994043d440a890c52e48b9278639efea5` | `b4bcfd588658ff4fe10e9b78618a1d7a145c47d2` | W4; только `RUN-REQUEST.json`: `go` false→true, `attempt` 2→3. Без `[skip ci]`. Ветка `local/ch8-ub-census-trigger3-20261202` |
+
+Std `791b83df97` и overlay `0c101b2d39` не менялись. Kani-ветки и `configs.json → kani` тоже не менялись: U — пин `87c87010ed`, U2 — `b66a0ebef3`. Голова kani5196 на 2026-12-02 по-прежнему `1c6e63b1f7` (обновлялась 11-26). Автор и коммиттер — `Tiramisu-Cake <igkharin@gmail.com>`, знака решётки перед цифрой нет.
+
+### Что изменено
+
+1. **`run.census_retry` в `RUN-REQUEST.json`.** Схема прежняя (v2), поле необязательное:
+   - `base_run_id` — reused run, строки которого перезапускаются;
+   - `outcomes` — какие исходы базы можно заменить, подмножество `OOM_CAP`, `OOM_GUARD`, `OOM_OTHER`, `TIMEOUT`;
+   - `resources` — `jobs`, `rss_cap_kib`, `memguard_min_available_kib`;
+   - `shard_size`;
+   - `harnesses` — явный список имён по конфигурации.
+
+   Gate (`check_retry`) проверяет:
+   - базовый run есть в `reuse`, и каждая конфигурация retry — его census-конфигурация;
+   - исходы из допустимого набора;
+   - целые ресурсы, `jobs × rss_cap_kib` не больше бюджета;
+   - `shard_size ≥ 1`;
+   - списки непустые, без повторов, все имена — из `harnesses.tsv`.
+
+   Прежний выбор (каждая конфигурация ровно у одного источника) не изменился: U и U2 принадлежат `46932516397`, а retry лишь накладывается на его строки.
+2. **Retry-job.** `retry_plan` делит список конфигурации round-robin на ⌈n / shard_size⌉ шардов, id `<config>-r<k>`. Gate пишет их в ту же матрицу `census` с `mode: retry` (`partition: 0`, у обычных job — `mode: census`). Шаг prepare в workflow при `mode == retry` вызывает `prepare --config X --retry-shard k --request ctl/ch8-ub-census/RUN-REQUEST.json`.
+   - `request.json` такого вызова: `retry` (база, исходы, `shard_size`), `shard`/`shards`, ресурсы retry; `partition: null`.
+   - У каждого harness — его стандартная партиция census, `collect` пишет её в строку CSV.
+   - `--jobs` в `kani-args.txt` — из ресурсов retry.
+
+   Остальное без изменений: argv через `run-kani.sh`, флаги, `--harness-timeout 600s`, export, шим с капом группы процессов, сторож, collect, pack, upload, проверка identity/`COMPLETE`/`NOT_RUN == 0`.
+3. **Замена строк в aggregate (`apply_retry`).**
+   - Строка retry заменяет строку `(config, harness)` базового run, если harness есть в списке, исход базы входит в `outcomes` и retry-вызов прошёл свою и сквозную идентичность.
+   - Заменённая строка остаётся в новых колонках `prev_outcome`, `prev_source`, `prev_invocation`, `prev_verification_time_s`, `prev_cbmc_peak_rss_kib`, `prev_jobs`, `prev_rss_cap_kib`.
+   - Сквозная идентичность retry-вызова (`retry_identity`): та же база и исходы, ресурсы равны `census_retry.resources`, все harness — из списка его конфигурации. Плюс прежние проверки Std, Kani, флагов и `tools`, плюс «harness перезапущен дважды».
+   - Нарушение: строка в счёт не идёт, базовая строка остаётся, aggregate завершается с 1.
+   - Замена исхода базы, не входящего в `outcomes` (например VERIFIED), — тоже нарушение идентичности.
+   - Строка из списка без засчитанного результата (артефакт не дошёл) — не нарушение: базовая строка остаётся, в «Invocation problems» пишется `retry: no counted result … stays`.
+
+   В `SUMMARY.md` — строки `<config> retry` в «Sources and resources», `retry` в списке источников и раздел «Retried rows»: было (исход, `--jobs`/кап, пик, VT) → стало. В `aggregate.json` — `retry` (`listed`, `replaced`).
+4. **Бюджет.** `configs.json → census.runner_cap_budget_kib` поднят с 12 до 13 GiB (`13631488`) с примечанием. Это потолок суммы капов одного вызова, ему подчиняются и `jobs × rss_cap_kib` попытки 2 (2 × 6 GiB), и retry (1 × 13 GiB). 13 GiB из 15 GiB available раннера, ещё 1 GiB — порог сторожа. Попытка 1 погибла при 2 × 13 GiB. Добавлена запись `attempt2` (run `46932516397`).
+
+### Запрос попытки 3
+
+`run = {census_configs: [], controls: [], discover: false, census_retry: …}`:
+
+| Поле | Значение |
+| --- | --- |
+| `base_run_id` | `46932516397` |
+| `outcomes` | `OOM_CAP`, `OOM_GUARD`, `TIMEOUT` |
+| `resources` | `jobs: 1`, `rss_cap_kib: 13631488` (13 GiB на группу процессов CBMC), `memguard_min_available_kib: 1048576` |
+| `shard_size` | 6 |
+| `harnesses` | U — 24, U2 — 71: ровно строки `46932516397` с этими исходами, в порядке `harnesses.tsv` |
+
+`reuse`:
+- `46909974898`, head `906c3338a4…`, `conclusion: failure`, `run_attempt: 1`: V0, V1, V2, контроли pin/v1/v2/u2, discovery;
+- `46932516397`, head `fc52e085d644053ccf6fc5f2df2949bd7fa93efc`, `conclusion: success`, `run_attempt: 1`: U, U2.
+
+Оба совпадают с API на 2026-12-02. Таймаут harness — прежние 600 с из `configs.json`.
+
+Gate на T3: 0, `census_jobs` 16 (`U-r1…U-r4`, `U2-r1…U2-r12`, по 6 harness, у `U2-r12` — 5), `controls []`, `discover false`, `reuse_runs [46909974898, 46932516397]`. На W4 (`go=false`) и чужом ref — 1. Стартуют gate, 16 retry-job и aggregate. Discover и controls пропускаются.
+
+### Длительность, оценка
+
+Худший шаг Run: 6 harness при `--jobs=1`, каждый до таймаута 600 с, — 60 мин верификации. Накладные расходы по попытке 2 (`phase_marks`): сборка Kani 4–5 мин до первой команды verify-std, затем компиляция std. До шага Run ещё 1–3 мин. Итого худший шаг около 70 мин при пределе шага 320 мин и job 345 мин. Ожидаемо меньше: в попытке 2 OOM-строки умирали на 16–283-й секунде, пять строк дошли до таймаута. На V1 без флага 61 из 71 укладывались в 25–540 с, 10 доходили до таймаута. 16 job идут одновременно (лимит 20), весь run — около 75–80 мин плюс aggregate (около 1 мин на скачивание двух прогонов). Минуты форка не тарифицируются.
+
+Если при 13 GiB строка снова `OOM_CAP`, это всё ещё ограничение переписи (раннер 16 GiB), а не инструмента. Её пик в отчёте будет ≥ 13 GiB, против 6 GiB в попытке 2.
+
+### Локальные проверки попытки 3
+
+- **Синтетика.** [`test_census.py`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/test_census.py): 49 тестов OK, 5 прогонов подряд. Новое:
+  - `RetryTests.test_committed_request_retry`: закоммиченный запрос — база, исходы, ресурсы, 24/71 в порядке TSV, reuse обоих прогонов. План — 16 job по ≤ 6, каждый список покрыт ровно один раз. `gate_outputs` даёт 16 retry-записей с `partition 0`;
+  - `test_prepare_retry`: `U2-r3` — `--jobs=1`, кап 13 GiB, сторож, `retry`, список и порядок `--harness` = план, партиции = стандартные, TOML U2. Несуществующий шард и конфигурация вне retry — код 2;
+  - `test_retry_request_checks`: 14 негативных случаев — чужая база, база без конфигурации, исход VERIFIED, пустые исходы, `jobs 2 × 13 GiB` сверх бюджета, `jobs 0`, нет поля ресурса, `shard_size 0`, повтор имени, имя вне TSV, неизвестная конфигурация, пустой список, нет `outcomes`, U одновременно в `run.census_configs`;
+  - `test_aggregate_replaces_listed_rows`: три прогона (V0/V1/V2, контроли, discovery из run 1; U/U2 из run 2 с OOM_CAP у перечисленных; retry этого run). Итог: 247 × 5, `cross_run_ok`. Перечисленные строки — из retry с `jobs 1`, кап 13 GiB, стандартной партицией и `prev_*` = OOM_CAP / run 2 / 6 GiB / jobs 2. Остальные U/U2 — из run 2 без `prev_*`. Строка `U retry` в Sources, раздел «Retried rows»;
+  - `test_retry_problems`: база VERIFIED для перечисленного → нарушение, базовая строка остаётся. Retry-вызов с чужим капом → нарушение, его строки не заменяют базу. Отсутствующий артефакт retry → код 0, базовые строки остаются с пометкой;
+  - `WorkflowSelectionTests.test_prepare_step_runs_both_modes`: if/else шага prepare из YAML с подставленными записями матрицы gate (retry `U2-r3` и обычный `U-p1s1`) готовит вызов с тем же id и нужным `--jobs`.
+
+  Прежние тесты попытки 2 (`CrossRunAggregateTests`) теперь собирают запрос попытки 2 сами, их ожидания не менялись.
+- **На реальных артефактах** `46909974898` и `46932516397` (скачаны с записями run из API) с запросом W4 и пустым «этим run»:
+  - aggregate — код 0, `cross_run_ok`, покрытие 247 × 5;
+  - счёт как в сводке попытки 2: U 34/0/189/2/22, U2 66/71/39/3/37/31, V0 14/233, V1 237/10, V2 238/9;
+  - `ub-census.csv` совпадает со сводкой попытки 2 во всех прежних колонках для всех 1255 строк, новые колонки `prev_*` пусты;
+  - 95 пометок `retry: no counted result`, `retry.replaced` = 0/0.
+- YAML без дублей ключей, 5 jobs, 23 shell-блока `bash -n`; `bash -n` обоих скриптов; `git diff --cached --check` — чисто.
+
+| Вход gate | SHA-256 на W4/T3 | Относительно W3b |
+| --- | --- | --- |
+| `configs.json` | `94858e1737d531e42ac74fe436c6ee83b232c040440be7641963957751ed2245` | бюджет 13 GiB, `attempt2` |
+| `harnesses.tsv` | `407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f` | без изменений |
+| `known-issues.json` | `ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e` | без изменений |
+| `census.py` | `1fba9bbb535c193bd87f748655b779fb2a1cf9f5f54f8c6a980d47acdff8ccbf` | retry |
+| `cbmc_wrap.py` | `b51ec03ed44d5cd4ae7e1ba796846a371001c601932ee6c094f8b89fea48e4d1` | без изменений |
+| `run-invocation.sh` | `4b49d263c65bc69591fa3e6ba71b41f8b37e704aca6f8d135376622b06f4d1df` | без изменений |
+| `pack-outputs.sh` | `c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2` | без изменений |
+| `.github/workflows/ch8-ub-census.yml` | `ff39ceb965f2550002f5181757c466225369c46ce8a0956713918ad474b579a5` | prepare по `matrix.mode` |
+
+`known-issues.json` намеренно не тронут: шаблоны SELECT и 5151 не срабатывают (см. [разбор](UB-CENSUS-733-CLASSIFY.md#подсказки-hint-шаблона)), но подсказки — не вердикт. Правка сменила бы вход без пользы для попытки 3.
+
+### Порядок запуска попытки 3
+
+1. Сверить голову kani5196 (`gh api repos/model-checking/kani/pulls/5196 --jq .head.sha` → `1c6e63b1f786612b7302df6c94abe5248906de12`). Если сдвинулась — U2 по-прежнему `b66a0ebef3`: retry меряет ту же ревизию, что попытка 2, иначе замена строк смешала бы ревизии. Новая голова — отдельная полная конфигурация.
+2. Push W4 `dd6ad3f0cf` → `refs/heads/ci/ch8-ub-census-20261202` (fast-forward от `fc52e085d6`). У головы `[skip ci]`; gate и так не пустит: `go=false`.
+3. Push T3 `0335a2d994` → та же ветка. Стартует один run: gate, 16 retry-job, aggregate.
+4. Опрос не чаще раза в 10 мин. Сводка попытки 3 — `ub-census-summary` этого run: счёт U/U2 уже с заменой, раздел «Retried rows».
+
+Предлагаемая строка ledger:
+
+> | `<дата>` | SmallSort UB census for verify-rust-std 733, attempt 3: retry of the 95 OOM_CAP, OOM_GUARD and TIMEOUT rows of U (24) and U2 (71) from run 46932516397, 6 harnesses per job, --jobs=1, CBMC process-group RSS cap 13 GiB, memguard 1 GiB, timeout 600 s, aggregated over runs 46909974898 and 46932516397 | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261202, std 791b83df97, workflow change dd6ad3f0cf on trigger fc52e085d6, trigger 0335a2d994; Kani pin 87c87010ed, U2 b66a0ebef3; task g0 5d395d5064; review …; GO … | ch8-ub-census.yml … | RESERVED |
 
 ## Риски и границы
 
