@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** (попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -499,6 +499,8 @@ Gate на T3: 0, `census_jobs` 16 (`U-r1…U-r4`, `U2-r1…U2-r12`, по 6 harne
 
 ### Порядок запуска попытки 3
 
+С доработкой вместо W4/T3 пушатся W4b `0685d8a3ef` и T3b `cc91a3ddd4` (см. [доработку](#попытка-3-доработка)); остальное без изменений.
+
 1. Сверить голову kani5196 (`gh api repos/model-checking/kani/pulls/5196 --jq .head.sha` → `1c6e63b1f786612b7302df6c94abe5248906de12`). Если сдвинулась — U2 по-прежнему `b66a0ebef3`: retry меряет ту же ревизию, что попытка 2, иначе замена строк смешала бы ревизии. Новая голова — отдельная полная конфигурация.
 2. Push W4 `dd6ad3f0cf` → `refs/heads/ci/ch8-ub-census-20261202` (fast-forward от `fc52e085d6`). У головы `[skip ci]`; gate и так не пустит: `go=false`.
 3. Push T3 `0335a2d994` → та же ветка. Стартует один run: gate, 16 retry-job, aggregate.
@@ -507,6 +509,51 @@ Gate на T3: 0, `census_jobs` 16 (`U-r1…U-r4`, `U2-r1…U2-r12`, по 6 harne
 Предлагаемая строка ledger:
 
 > | `<дата>` | SmallSort UB census for verify-rust-std 733, attempt 3: retry of the 95 OOM_CAP, OOM_GUARD and TIMEOUT rows of U (24) and U2 (71) from run 46932516397, 6 harnesses per job, --jobs=1, CBMC process-group RSS cap 13 GiB, memguard 1 GiB, timeout 600 s, aggregated over runs 46909974898 and 46932516397 | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261202, std 791b83df97, workflow change dd6ad3f0cf on trigger fc52e085d6, trigger 0335a2d994; Kani pin 87c87010ed, U2 b66a0ebef3; task g0 5d395d5064; review …; GO … | ch8-ub-census.yml … | RESERVED |
+
+## Попытка 3, доработка
+
+Ревью W4 `dd6ad3f0cf` + T3 `0335a2d994`: GO_WITH_NITS, одно should-fix и два нита. Поверх W4 — коммит **W4b** `0685d8a3ef290000ce36f0817d7f998a4b3e5844` (tree `5e63845ae05edb73f09d9359a4fa6c5e3cd7a59b`). Он меняет только `ch8-ub-census/` (`census.py`, `configs.json`, `test_census.py`, хеши в `RUN-REQUEST.json`), с `[skip ci]` и `go=false`; это голова ветки `ci/ch8-ub-census-20261202`, локально. Новый trigger **T3b** `cc91a3ddd4d4df333f9280466df252b8c6903e23` (tree `cb75e9909425fd195ec821fd2e6eb0fdbb5958b5`) лежит на W4b в ветке `local/ch8-ub-census-trigger3b-20261202`. Он меняет только `go` false→true и `attempt` 2→3. T3 `0335a2d994` заменён, его не пушить. Gate на T3b: 0 (16 retry-job, controls `[]`, discover `false`, reuse `[46909974898, 46932516397]`). На W4b (`go=false`) и на чужом ref: 1. Список harness, ресурсы и workflow не менялись.
+
+### should-fix: retry без результата затирал измеренный исход
+
+Раньше retry-job, который не скомпилировался, был обрезан таймаутом шага или дал неполный export, получал от `collect` строки `NOT_RUN` (`result_source NONE`) с `identity_ok=true`: проблемы export в identity не входят. `apply_retry` принимал их и заменял измеренный OOM_CAP/OOM_GUARD/TIMEOUT базового прогона на NOT_RUN без пометки.
+
+Теперь:
+- `retry_has_result(row)` — ложь при `outcome == NOT_RUN` или `result_source == NONE`;
+- такая retry-строка не участвует в замене, базовая строка остаётся в счёте. В «Invocation problems» пишется `retry: <config> <harness> has no result in <invocation> (NOT_RUN: <причина>); its run 46932516397 row stays`;
+- это не нарушение идентичности, aggregate завершается с 0;
+- docstring `apply_retry` описывает все три исхода retry-строки.
+
+Тест `RetryTests.test_retry_problems`, случай `not_run`: в retry-job `U-r1` у одной перечисленной строки `NOT_RUN`, `result_source NONE`, «no export.json (compile or job failure)», вызов с `identity_ok=true`. Итог: код 0, строка остаётся из run 2 (`OOM`, `CENSUS_RSS_CAP`, без `prev_*`), пометка есть, `replaced` U 2 из 3, счёт U — 246 VERIFIED / 1 OOM_CAP / 0 Excluded. Отдельно проверено, что `TIMEOUT` с `result_source NONE` — тоже «нет результата».
+
+### Нит: бюджет капа зависит от `--jobs`
+
+`configs.json → census`: `runner_cap_budget_kib` вернулся к 12 GiB (`12582912`), это потолок `jobs × rss_cap_kib` при `--jobs ≥ 2`. Новый `runner_cap_budget_single_kib` = 13 GiB (`13631488`) действует только при `--jobs=1`. `cap_budget(census, jobs)` выбирает потолок. Его используют `load_configs` (2 × 6 GiB попытки 2) и `check_retry` (1 × 13 GiB попытки 3). Примечание в `configs.json` объясняет обе величины. Новые негативные случаи `test_retry_request_checks`: `jobs 2 × 6,5 GiB` (13 GiB) — отказ по бюджету `--jobs=2 (12582912 KiB)`; `jobs 1 × (13 GiB + 1 KiB)` — отказ по бюджету `--jobs=1`.
+
+### Нит: отброшенные retry-строки остаются в CSV как Excluded
+
+Retry-строка отбрасывается, если её вызов не прошёл свою или сквозную идентичность, harness не в списке, у базы нет строки, исход базы не из `outcomes` или строка пришла дважды. Теперь такая строка не исчезает: она остаётся в `ub-census.csv` с `identity_ok=false` и новой колонкой `retry_status = excluded: <причина>`. В сводке она попадает в столбец Excluded своей конфигурации рядом с базовой строкой, которая по-прежнему в счёте. Заменившие строки получают `retry_status=replaced`.
+
+Retry-строки без `census_retry` в запросе (это уже нарушение идентичности) тоже остаются как Excluded. `complete_census_rows` пропускает такие строки мимо проверки дублей `(config, harness)`, чтобы не задеть базовую.
+
+Тесты:
+- база VERIFIED → retry-строка Excluded с причиной «was VERIFIED», базовая строка VERIFIED в счёте, U 247 / Excluded 1;
+- чужой кап у `U-r1` → обе его строки Excluded (`excluded: invocation U-r1 failed its identity checks`), базовые OOM в счёте, U 245 / 2 OOM_CAP / Excluded 2.
+
+### Проверки доработки
+
+- Синтетика: 49 тестов OK, 5 прогонов подряд.
+- YAML: 23 shell-блока `bash -n`; `git diff --cached --check` — чисто.
+- `aggregate` на реальных артефактах `46909974898` и `46932516397` с запросом W4b и пустым «этим run»: код 0, `cross_run_ok`. Счёт как в попытке 2. `ub-census.csv` совпадает со сводкой попытки 2 во всех прежних колонках для всех 1255 строк, новые колонки пусты. 95 пометок `retry: no counted result`.
+
+| Вход gate | SHA-256 на W4b/T3b | Относительно W4 |
+| --- | --- | --- |
+| `configs.json` | `c3a84462ee1057e5191d962481148e8f348ace459569bfab5c4181413ef3103e` | бюджет по `--jobs` |
+| `census.py` | `33388cf06633a9f829b01c07d88927102c791aa2b6ec953a2159645b4cd0287f` | `retry_has_result`, Excluded, `cap_budget` |
+| `.github/workflows/ch8-ub-census.yml` | `ff39ceb965f2550002f5181757c466225369c46ce8a0956713918ad474b579a5` | без изменений |
+| `harnesses.tsv`, `known-issues.json`, `cbmc_wrap.py`, `run-invocation.sh`, `pack-outputs.sh` | как на W4 | без изменений |
+
+Порядок запуска — [как в попытке 3](#порядок-запуска-попытки-3): сверить голову kani5196, push W4b `0685d8a3ef` (fast-forward от `fc52e085d6`, в историю входит W4 `dd6ad3f0cf`), затем T3b `cc91a3ddd4`. В строке ledger: workflow change `dd6ad3f0cf` + `0685d8a3ef`, trigger `cc91a3ddd4`.
 
 ## Риски и границы
 
