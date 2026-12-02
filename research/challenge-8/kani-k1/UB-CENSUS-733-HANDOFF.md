@@ -1,6 +1,6 @@
 # Перепись классов UB для Challenge 8 · handoff
 
-**READY_FOR_REVIEW** (попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
+**READY_FOR_REVIEW** (база A и финальная сводка: [раздел](#база-a); попытка 3, доработка после ревью: [раздел](#попытка-3-доработка); попытка 3: [раздел](#попытка-3), разбор U/U2 — [UB-CENSUS-733-CLASSIFY.md](UB-CENSUS-733-CLASSIFY.md); FIX3b после ревью FIX3, [раздел](#fix3b-после-ревью-fix3-go_with_nits); FIX3 после попытки 1, run `46909974898`, [раздел](#fix3-после-попытки-1-run-46909974898); FIX2 — [раздел](#fix2-после-повторного-ревью-no_go); FIX1 — [раздел](#fix1-после-ревью-go_with_nits)) · попытка 2: `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** (строка для попытки 2 — в разделе FIX3). Ветка `ci/ch8-ub-census-20261202`: overlay контролей `0c101b2d39` (без изменений), workflow `6c9edda4de` + FIX1 `8ab8ab9c62` + FIX2 `dc8db0b493`, trigger попытки 1 `906c3338a4` (в origin), FIX3 `0a897a1de9` + FIX3b `8e6b9d7af2` (локально), локальный trigger попытки 2 `fc52e085d6` (прежний `fc0be60908` заменён). Kani для V1/V2/U2 — три ветки `ch8-ub-census/*` в `Tiramisu-Cake/kani`. [Задание](UB-CENSUS-733-TASK.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально выполнены Git, статическая сверка, rustfmt и синтетические тесты.
 
@@ -554,6 +554,55 @@ Retry-строки без `census_retry` в запросе (это уже нар
 | `harnesses.tsv`, `known-issues.json`, `cbmc_wrap.py`, `run-invocation.sh`, `pack-outputs.sh` | как на W4 | без изменений |
 
 Порядок запуска — [как в попытке 3](#порядок-запуска-попытки-3): сверить голову kani5196, push W4b `0685d8a3ef` (fast-forward от `fc52e085d6`, в историю входит W4 `dd6ad3f0cf`), затем T3b `cc91a3ddd4`. В строке ledger: workflow change `dd6ad3f0cf` + `0685d8a3ef`, trigger `cc91a3ddd4`.
+
+## База A
+
+[Задание](/tmp/claude-0/-root/5ce1713f-0d75-4ce2-92ab-bcf1e5df1b74/scratchpad/census-baseline-a.md) · `proof_credit=NONE` · коммит **W5** `813e810a6fcac6ccc35b7b99142a114375fb154b` (tree `7d5c8b3d17`) в `ci/ch8-ub-census-20261202`, локально. Он лежит поверх T3b `cc91a3ddd4` (голова origin), `[skip ci]`, добавляет пять файлов в `ch8-ub-census/`. `RUN-REQUEST.json` и входы gate не тронуты, поэтому push W5 workflow не запустит. Push не было.
+
+**Источник A.** Артефакт `ubuntu-latest-results.tar.gz` run `46888811073` содержит только scan-анализ std (`*_scan_*.csv`, `summary.csv`), результатов верификации в нём нет. Job «Build JSON from logs», который собрал бы их, отменён. Поэтому A собрана, как и было запланировано в handoff, из terse-логов четырёх Ubuntu job партиций попытки 1 (все `success`, Std `791b83df97`, `WORKER_TOTAL=4`, `KANI_JOBS=2`, без `--harness-timeout`). Job ids: p1 `143487019223`, p2 `143487019392`, p3 `143487019325`, p4 `143487019185`. Логи взяты через `gh api …/jobs/<id>/logs` в `/root/ch8-artifacts/run-46888811073/logs/`. macOS не используется.
+
+**`baseline_a.py build`.**
+- Разбор по потокам: `Thread N: Checking harness …` → `VERIFICATION:- …` → `Verification Time`.
+- Harness, которого нет ни в одном логе, получает `MISSING` без подстановки времени. Начатый без вердикта — `INCOMPLETE`. Повтор harness — ошибка.
+- Проверка разбора: в каждом логе разобрано 552 harness, это совпадает со строкой job `Complete - 552 successfully verified harnesses, 0 failures, 552 total`.
+
+**Итог.** [`baseline-a/a.tsv`](/root/verify-rust-std-ub-census-20261202/ch8-ub-census/baseline-a/a.tsv), SHA-256 `aa91dc64…f339af2`: все **247 VERIFIED**, MISSING нет. 186 в партиции 2 и 61 в партиции 4, совпадает с `std_partition` discovery для всех 247. VT A: сумма 6584 с, максимум 183,8 с, выше 120 с — 6 harness.
+
+**`baseline_a.py report`** дописывает в `SUMMARY.md` раздел «Time against A» и пишет `time-vs-a.tsv`:
+- по каждой конфигурации — harness, VERIFIED и там и в A: число, суммы VT, отношение сумм, медиана и максимум отношений;
+- список V1 выше 120 с с исходом и VT A.
+
+Сравнение оценочное: A шла при `--jobs 2` рядом с не-SmallSort harness, census — на своих раннерах.
+
+**Проверка на двух готовых прогонах** (`final-with-a.sh none`: скачивание `46909974898` и `46932516397`, aggregate с `--baseline-a`, report):
+- код 0, идентичность OK;
+- строка «A (baseline)» в таблице VT по партициям: p2 4000,1 с, p4 2584,0 с;
+- `a_outcome` заполнен у всех 1235 census-строк.
+
+| Конфигурация | VERIFIED и там и в A | Σ VT / Σ VT A | Медиана отношения | Максимум | Не VERIFIED |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| V1 | 237 | 2,57 | 1,95 | 16,1 | 10 |
+| V2 | 238 | 2,66 | 2,04 | 17,0 | 9 |
+| U | 34 | 7,95 | 5,60 | 70,6 | 213 |
+| U2 | 66 | 6,18 | 5,10 | 75,3 | 181 |
+
+V1 выше 120 с — 45 harness: 10 TIMEOUT при 31–97 с у A и 35 VERIFIED. Самые дорогие относительно A — сетевые `insertion_safety_u64_*`, примерно ×10–19. U/U2 до попытки 3 — по малой и смещённой выборке (только VERIFIED), после неё числа изменятся.
+
+**Тесты.** `test_baseline_a.py` — 3 синтетических теста, OK:
+- чередование потоков, `SUCCESSFUL (… panics as expected)`, FAILED, INCOMPLETE, MISSING, чужой harness игнорируется, строка `Complete`;
+- партиции и повторы — код 2;
+- отчёт: отношения, исключение строк без идентичности и контролей, отсутствующий в A harness.
+
+`test_census.py` — 49 OK (`census.py` не менялся). `bash -n final-with-a.sh`, `git diff --cached --check` — чисто.
+
+**Команда финальной сводки** — после завершения run `46949698771`, из worktree на W5 (или после push W5):
+
+```
+cd /root/verify-rust-std-ub-census-20261202
+bash ch8-ub-census/final-with-a.sh 46949698771 /root/ch8-artifacts/ub-census-final-46949698771
+```
+
+Скрипт качает `ub-census-*` этого run и обоих reused run из `RUN-REQUEST.json` с записями API, запускает `census.py aggregate --request … --baseline-a ch8-ub-census/baseline-a/a.tsv`, затем `baseline_a.py report`. Итог — `…/summary/SUMMARY.md` (счёт с заменой retry-строк, «Retried rows», A, «Time against A»), `ub-census.csv`, `time-vs-a.tsv`. Выходной каталог должен быть новым. Код выхода — код aggregate.
 
 ## Риски и границы
 
