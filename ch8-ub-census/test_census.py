@@ -49,6 +49,19 @@ def export_entry(name, kind="COMPLETED", verdict="SUCCESS", failed=(), vt=1.5, c
     return entry
 
 
+def export_doc(req, entries, **over):
+    """A well-formed export.json for this request (fields collect checks)."""
+    features = ["export-json", "unstable-options", "function-contracts"] + [
+        req["flags"][i + 1] for i, f in enumerate(req["flags"]) if f == "-Z"]
+    doc = {"kani_commit": req["kani"]["commit"], "kani_commit_dirty": False,
+           "enabled_unstable_features": sorted(features), "harness_timeout_s": 600.0,
+           "configuration": {"cbmc_args": ["--object-bits", "12"]},
+           "harness_selection": {"matched_count": len(entries), "unmatched_filters": []},
+           "wall_time_s": 99.0, "harnesses": entries}
+    doc.update(over)
+    return doc
+
+
 def prop(pid, cls, desc, file="library/core/src/x.rs", line="1"):
     return {"id": pid, "class": cls, "description": desc, "file": file, "line": line,
             "status": "FAILURE"}
@@ -222,6 +235,14 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(row["covers_satisfied"], 1)
         self.assertEqual(census.parse_regular_output("CBMC timed out. x")["outcome"]["kind"],
                          "TIMEOUT")
+        for text in ("\nCBMC failed with status 139\nVERIFICATION:- FAILED\n",
+                     "\nCBMC did not finish reporting its results (exit status 10)\n"
+                     "VERIFICATION:- FAILED\nCBMC's output ended before ...\n"):
+            row = census.classify(census.parse_regular_output(text), {}, self.hints)
+            self.assertEqual(row["outcome"], "CRASH", text)
+            self.assertTrue(row["failed_description"].startswith("CBMC "))
+        empty = census.parse_regular_output("VERIFICATION:- FAILED\nVerification Time: 1s\n")
+        self.assertEqual(census.classify(empty, {}, self.hints)["outcome"], "FAILED_NO_CHECK")
         ok = census.parse_regular_output("VERIFICATION:- SUCCESSFUL\nVerification Time: 2s\n")
         self.assertEqual(census.classify(ok, {}, self.hints)["outcome"], "VERIFIED")
 
@@ -234,7 +255,8 @@ class CollectTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def make(self, config="V1", partition=1, harness_entries=None, export=True, kani_ok=True):
+    def make(self, config="V1", partition=1, harness_entries=None, export=True, kani_ok=True,
+             export_over=None):
         out = os.path.join(self.tmp, "out")
         census.main(["prepare", "--config", config, "--partition", str(partition),
                      "--std", self.std, "--out", out])
@@ -242,10 +264,8 @@ class CollectTests(unittest.TestCase):
         names = [h["harness"] for h in req["harnesses"]]
         entries = harness_entries(names) if harness_entries else [export_entry(n) for n in names]
         if export:
-            census.write_json(os.path.join(out, "export.json"), {
-                "kani_commit": req["kani"]["commit"], "kani_commit_dirty": False,
-                "harness_selection": {"matched_count": len(entries), "unmatched_filters": []},
-                "wall_time_s": 99.0, "harnesses": entries})
+            census.write_json(os.path.join(out, "export.json"),
+                              export_doc(req, entries, **(export_over or {})))
         census.write_json(os.path.join(out, "kani.json"), {
             "head": req["kani"]["commit"] if kani_ok else "f" * 40, "tree": req["kani"]["tree"]})
         census.write_json(os.path.join(out, "std.json"),
@@ -290,6 +310,53 @@ class CollectTests(unittest.TestCase):
         self.assertFalse(summary["identity_ok"])
         self.assertTrue(any("matched" in p for p in summary["problems"]))
 
+    def test_export_configuration_is_checked(self):
+        for over, needle in (({"kani_commit": None}, "kani_commit None"),
+                             ({"enabled_unstable_features": ["export-json"]},
+                              "valid-value-checks: off, requested on"),
+                             ({"enabled_unstable_features": ["export-json", "uninit-checks",
+                                                             "valid-value-checks"]},
+                              "uninit-checks: on, requested off"),
+                             ({"harness_timeout_s": None}, "harness_timeout_s None"),
+                             ({"configuration": {"cbmc_args": ["--object-bits", "11"]}},
+                              "lack --object-bits 12")):
+            out, _ = self.make(export_over=over)
+            rows, summary = self.collect(out)
+            self.assertFalse(summary["identity_ok"], over)
+            self.assertTrue(any(needle in p for p in summary["problems"]), summary["problems"])
+            shutil.rmtree(out)
+
+    def test_failure_without_failed_check(self):
+        def entries(names):
+            out = [export_entry(n) for n in names]
+            out[0] = export_entry(names[0], verdict="FAILURE")
+            out[0]["failure_kind"] = "ERROR"
+            out[0]["checks"] = {"error": ["a.b.1"], "undetermined": []}
+            return out
+        out, _ = self.make(harness_entries=entries)
+        rows, summary = self.collect(out)
+        self.assertEqual(rows[0]["outcome"], "FAILED_NO_CHECK")
+        self.assertIn("failure_kind=ERROR; undetermined=0; error=1", rows[0]["failed_description"])
+        self.assertEqual(summary["counts"]["FAILED_NO_CHECK"], 1)
+
+    def test_cut_run_reads_kani_build_and_output_files(self):
+        out, names = self.make(export=False)
+        os.remove(os.path.join(out, "kani.json"))
+        kani_dir = os.path.join(self.tmp, "kani_build")
+        os.makedirs(kani_dir)
+        subprocess.run(["git", "init", "-q", kani_dir], check=True)
+        subprocess.run(["git", "-C", kani_dir, "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        write(os.path.join(out, "result_output_dir", names[0]),
+              "VERIFICATION:- SUCCESSFUL\nVerification Time: 3.5s\n")
+        self.assertEqual(census.main(["collect", "--out", out, "--kani-dir", kani_dir]), 0)
+        summary = census.load_json(os.path.join(out, "summary.json"))
+        rows = list(csv.DictReader(open(os.path.join(out, "results.csv"))))
+        self.assertEqual(rows[0]["result_source"], "OUTPUT_FILE")
+        # The fake kani_build is not the requested commit: identity must fail, not be skipped.
+        self.assertTrue(any("kani_build HEAD" in p and "None" not in p
+                            for p in summary["problems"]), summary["problems"])
+
     def test_no_export_uses_output_files(self):
         out, names = self.make(export=False)
         write(os.path.join(out, "result_output_dir", names[0]),
@@ -315,8 +382,7 @@ class ControlVerdictTests(unittest.TestCase):
     def run_inv(self, inv, entries):
         out = os.path.join(self.base, inv)
         req = census.load_json(os.path.join(out, "request.json"))
-        census.write_json(os.path.join(out, "export.json"), {
-            "kani_commit": req["kani"]["commit"], "harnesses": entries(req)})
+        census.write_json(os.path.join(out, "export.json"), export_doc(req, entries(req)))
         census.write_json(os.path.join(out, "kani.json"),
                           {"head": req["kani"]["commit"], "tree": req["kani"]["tree"]})
         census.write_json(os.path.join(out, "std.json"),
@@ -395,32 +461,63 @@ class DiscoverAndAggregateTests(unittest.TestCase):
         self.assertEqual(census.main(["discover", "--list", self.kani_list(
             extra="slice::sort::shared::smallsort::verify::new_one"), "--out", out]), 1)
 
-    def test_aggregate(self):
-        out = os.path.join(self.tmp, "in", "ub-census-V1-p1", "V1-p1")
+    def write_results(self, inv, rows, identity_ok=True):
+        out = os.path.join(self.tmp, "in", "ub-census-" + inv, inv)
         os.makedirs(out)
         fields = census.CSV_FIELDS
         with open(os.path.join(out, "results.csv"), "w", newline="") as handle:
             w = csv.DictWriter(handle, fieldnames=fields)
             w.writeheader()
-            w.writerow({**{k: "" for k in fields}, "config": "V1", "invocation": "V1-p1",
-                        "kani": "v1", "partition": "1", "harness": "h1", "outcome": "TIMEOUT",
-                        "verification_time_s": "600"})
+            for row in rows:
+                w.writerow({**{k: "" for k in fields}, **row})
         census.write_json(os.path.join(out, "summary.json"),
-                          {"invocation": "V1-p1", "problems": []})
+                          {"invocation": inv, "identity_ok": identity_ok, "problems": [] if
+                           identity_ok else ["kani_build HEAD differs"]})
+
+    def test_aggregate(self):
+        names = [r["harness"] for r in census.load_harnesses()]
+        h1, h2, h3 = names[0], names[4], names[1]  # h1, h2 in V1 p1; h3 in V1 p2
+        self.write_results("V1-p1", [
+            {"config": "V1", "invocation": "V1-p1", "kani": "v1", "partition": "1",
+             "harness": h1, "outcome": "TIMEOUT", "verification_time_s": "600"},
+            {"config": "V1", "invocation": "V1-p1", "kani": "v1", "partition": "1",
+             "harness": h2, "outcome": "OOM", "oom_source": "CENSUS_RSS_CAP",
+             "verification_time_s": "10"}])
+        self.write_results("U-p1", [
+            {"config": "U", "invocation": "U-p1", "kani": "pin", "partition": "1",
+             "harness": h1, "outcome": "VERIFIED", "verification_time_s": "5"}],
+            identity_ok=False)
+        self.write_results("controls-v1", [
+            {"config": "V1", "invocation": "v1-V1", "kani": "v1", "partition": "0",
+             "harness": "x::ub_census::valid_char_stable_n09", "outcome": "VERIFIED"}])
         write(os.path.join(self.tmp, "in", "ub-census-discover", "std-partitions.tsv"),
-              "harness\tkind\tlist_index\tstd_partition\nh1\tstandard-harnesses\t3\t2\n")
+              f"harness\tkind\tlist_index\tstd_partition\n{h1}\tstandard-harnesses\t3\t2\n")
         base = os.path.join(self.tmp, "a.tsv")
-        write(base, "harness\toutcome\tverification_time_s\nh1\tVERIFIED\t50\n")
+        write(base, f"harness\toutcome\tverification_time_s\n{h1}\tVERIFIED\t50\n")
         dst = os.path.join(self.tmp, "sum")
         self.assertEqual(census.main(["aggregate", "--input", os.path.join(self.tmp, "in"),
                                       "--out", dst, "--baseline-a", base]), 0)
         md = open(os.path.join(dst, "SUMMARY.md")).read()
+        rows = list(csv.DictReader(open(os.path.join(dst, "ub-census.csv"))))
+        census_rows = [r for r in rows if r["partition"] != "0"]
+        # Every config has all 247 names; missing ones are NOT_RUN from MISSING_ARTIFACT.
+        for config in ("U", "V0", "V1", "V2", "U2"):
+            got = [r["harness"] for r in census_rows if r["config"] == config]
+            self.assertEqual(sorted(got), sorted(names), config)
+        v1 = {r["harness"]: r for r in census_rows if r["config"] == "V1"}
+        self.assertEqual((v1[h3]["outcome"], v1[h3]["result_source"], v1[h3]["partition"]),
+                         ("NOT_RUN", "MISSING_ARTIFACT", "2"))
+        self.assertEqual(len(rows) - len(census_rows), 1)
+        # Columns: VERIFIED FAILED UNSUPPORTED FAILED_NO_CHECK TIMEOUT OOM_CAP OOM_OTHER CRASH
+        # NOT_RUN Excluded. V1: 1 timeout, 1 cap OOM, 245 not run. U: h1 excluded by identity.
+        self.assertIn("| V1 | v1 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 245 | 0 | 610.0 |", md)
+        self.assertIn("| U | pin | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 246 | 1 | 0.0 |", md)
+        self.assertIn("| V2 | v2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247 | 0 | 0.0 |", md)
         self.assertIn("| A (baseline) | 0.0 | 50.0 | 0.0 | 0.0 |", md)
         self.assertIn("| V1 | 0.0 | 600.0 | 0.0 | 0.0 |", md)
-        self.assertIn("V1 `h1` TIMEOUT 600 s", md)
-        row = list(csv.DictReader(open(os.path.join(dst, "ub-census.csv"))))[0]
-        self.assertEqual((row["std_partition"], row["a_verification_time_s"]), ("2", "50"))
-
+        self.assertIn(f"V1 `{h1}` TIMEOUT 600 s", md)
+        self.assertEqual((v1[h1]["std_partition"], v1[h1]["a_verification_time_s"],
+                          v1[h1]["identity_ok"]), ("2", "50", "true"))
 
 class GateTests(unittest.TestCase):
     def test_gate(self):
@@ -604,6 +701,44 @@ class RunInvocationTests(unittest.TestCase):
             marks = census.phase_times(os.path.join(out, "run-kani.stamped.log"))
             self.assertTrue(marks["build_start"] and marks["build_end"] and marks["verify_start"])
             self.assertTrue(os.path.isdir(os.path.join(out, "result_output_dir")))
+            self.assertFalse(os.path.lexists(os.path.join(std, "result_output_dir")))
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_output_files_survive_a_cut_step(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            std = fake_std(os.path.join(tmp, "std"))
+            write(os.path.join(std, "scripts", "run-kani.sh"), textwrap.dedent("""\
+                #!/usr/bin/env bash
+                mkdir -p "$2/result_output_dir"
+                printf 'VERIFICATION:- SUCCESSFUL\\nVerification Time: 1s\\n' \\
+                  > "$2/result_output_dir/$FAKE_NAME"
+                sleep 60
+                """), 0o755)
+            shim = os.path.join(tmp, "shim")
+            write(os.path.join(shim, "cbmc"), "#!/bin/sh\nexit 0\n", 0o755)
+            out = os.path.join(tmp, "inv")
+            census.main(["prepare", "--config", "V1", "--partition", "1", "--std", std,
+                         "--out", out])
+            name = census.load_json(os.path.join(out, "request.json"))["harnesses"][0]["harness"]
+            env = dict(os.environ, PATH=f"{shim}:/usr/bin:/bin", FAKE_NAME=name)
+            proc = subprocess.Popen(["bash", os.path.join(HERE, "run-invocation.sh"), std, out],
+                                    env=env, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+            target = os.path.join(out, "result_output_dir", name)
+            for _ in range(200):
+                if os.path.exists(target):
+                    break
+                time.sleep(0.05)
+            os.killpg(proc.pid, signal.SIGKILL)  # what a step timeout does to the tree
+            proc.wait()
+            self.assertTrue(os.path.isfile(target), "per-harness output lost with the step")
+            self.assertFalse(os.path.exists(os.path.join(out, "run-kani.exit")))
+            census.write_json(os.path.join(out, "std.json"), {})
+            self.assertEqual(census.main(["collect", "--out", out]), 0)
+            row = list(csv.DictReader(open(os.path.join(out, "results.csv"))))[0]
+            self.assertEqual((row["outcome"], row["result_source"]), ("VERIFIED", "OUTPUT_FILE"))
         finally:
             shutil.rmtree(tmp)
 

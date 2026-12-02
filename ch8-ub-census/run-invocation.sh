@@ -23,8 +23,12 @@ CENSUS_RSS_CAP_KIB=$(jq -r '.rss_cap_kib' "$out/request.json")
 export CENSUS_RSS_CAP_KIB
 [[ $(command -v cbmc) == */shim/cbmc ]] || { echo "census: cbmc shim is not first on PATH" >&2; exit 1; }
 
-# Per-harness Regular output (--output-into-files) lands in <std>/result_output_dir.
-rm -rf "$std/result_output_dir"
+# Per-harness Regular output (--output-into-files) lands in <std>/result_output_dir. Point it at
+# the invocation dir before the run, so each file is already in place for collect and upload if
+# the step is cut by its timeout or the job is cancelled.
+rm -rf "$std/result_output_dir" "$out/result_output_dir"
+mkdir -p "$out/result_output_dir"
+ln -s "$out/result_output_dir" "$std/result_output_dir"
 
 ( while :; do
     printf '%s %s %s\n' "$(date +%s)" \
@@ -47,9 +51,7 @@ set -e
 kill "$sampler" 2>/dev/null || true
 echo "$status" > "$out/run-kani.exit"
 
-if [[ -d "$std/result_output_dir" ]]; then
-  cp -r "$std/result_output_dir" "$out/result_output_dir"
-fi
+rm -f "$std/result_output_dir"
 if [[ -d "$std/kani_build/.git" ]]; then
   jq -n --arg head "$(git -C "$std/kani_build" rev-parse HEAD)" \
         --arg tree "$(git -C "$std/kani_build" rev-parse 'HEAD^{tree}')" \

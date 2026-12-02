@@ -8,7 +8,6 @@ on:
   push:
     branches: ['ci/ch8-ub-census-20261202']
     paths: ['ch8-ub-census/RUN-REQUEST.json']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -143,7 +142,7 @@ jobs:
         run: |
           python3 -I ctl/ch8-ub-census/census.py collect \
             --out "$RUNNER_TEMP/census/${{ matrix.config }}-p${{ matrix.partition }}" \
-            --metadata-root head/target
+            --metadata-root head/target --kani-dir head/kani_build
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -204,7 +203,18 @@ jobs:
             cp "$out/std.json" "$out/$id/std.json"
             bash ctl/ch8-ub-census/run-invocation.sh head "$out/$id"
             python3 -I ctl/ch8-ub-census/census.py collect --out "$out/$id" \
-              --metadata-root head/target || true
+              --metadata-root head/target --kani-dir head/kani_build || true
+          done < "$out/invocations.txt"
+      - name: Collect invocations cut by a timeout
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/census/controls-${{ matrix.kani }}"
+          while read -r id; do
+            if [[ -f "$out/$id/request.json" && ! -f "$out/$id/summary.json" ]]; then
+              cp "$out/std.json" "$out/$id/std.json" 2>/dev/null || true
+              python3 -I ctl/ch8-ub-census/census.py collect --out "$out/$id" \
+                --metadata-root head/target --kani-dir head/kani_build || true
+            fi
           done < "$out/invocations.txt"
       - name: Upload results
         if: always()

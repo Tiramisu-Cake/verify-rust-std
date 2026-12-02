@@ -23,7 +23,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-STATUS_ORDER = ["VERIFIED", "FAILED", "UNSUPPORTED", "TIMEOUT", "OOM", "CRASH", "NOT_RUN"]
+STATUS_ORDER = ["VERIFIED", "FAILED", "UNSUPPORTED", "FAILED_NO_CHECK", "TIMEOUT", "OOM", "CRASH",
+                "NOT_RUN"]
+UB_FEATURES = ("uninit-checks", "valid-value-checks")
 CSV_FIELDS = [
     "config", "invocation", "kani", "kani_commit", "flags", "std_commit", "partition",
     "harness", "kind", "outcome", "failed_id", "failed_class", "failed_description",
@@ -389,7 +391,7 @@ def classify(entry, rss, hints):
         if outcome.get("verdict") == "SUCCESS":
             row["outcome"] = "VERIFIED"
         else:
-            row["outcome"] = "FAILED" if real or not failed else "UNSUPPORTED"
+            row["outcome"] = "FAILED" if real else "UNSUPPORTED" if failed else "FAILED_NO_CHECK"
     elif kind == "TIMEOUT":
         row["outcome"] = "TIMEOUT"
     elif kind == "OUT_OF_MEMORY":
@@ -406,6 +408,12 @@ def classify(entry, rss, hints):
                 ("FAILED", "UNSUPPORTED") else ""})
     if row["outcome"] == "CRASH":
         row["failed_description"] = str(outcome.get("message") or "")[:400]
+    if row["outcome"] == "FAILED_NO_CHECK":
+        checks = entry.get("checks") or {}
+        row["failed_description"] = (
+            f"verdict FAILURE without a failed check; failure_kind={entry.get('failure_kind')}; "
+            + "; ".join(f"{k}={len(checks.get(k) or [])}"
+                        for k in ("undetermined", "error", "unknown", "other")))[:400]
     return row
 
 
@@ -425,6 +433,11 @@ def parse_regular_output(text):
         return entry
     if "appears to have run out of memory" in text:
         entry["outcome"] = {"kind": "OUT_OF_MEMORY"}
+        return entry
+    crash = re.search(r"CBMC failed with status -?[0-9]+|CBMC did not finish reporting its "
+                      r"results \(exit status -?[0-9]+\)", text)
+    if crash:
+        entry["outcome"] = {"kind": "CRASHED", "message": crash.group(0)}
         return entry
     verdict = re.search(r"VERIFICATION:- (SUCCESSFUL|FAILED)", text)
     if not verdict:
@@ -478,6 +491,37 @@ def phase_times(stamped_log):
     return marks
 
 
+def timeout_seconds(text):
+    match = re.fullmatch(r"([0-9]+)([smh]?)", text)
+    require(match is not None, f"bad timeout {text}")
+    return int(match.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[match.group(2)]
+
+
+def export_config_problems(export, request):
+    """The export must name the expected Kani and show the requested flag set, timeout and OB12."""
+    problems = []
+    commit = request["kani"]["commit"]
+    if export.get("kani_commit") != commit:
+        problems.append(f"export kani_commit {export.get('kani_commit')} != {commit}")
+    features = set(export.get("enabled_unstable_features") or [])
+    wanted = {request["flags"][i + 1] for i, flag in enumerate(request["flags"]) if flag == "-Z"}
+    for feature in UB_FEATURES:
+        if (feature in features) != (feature in wanted):
+            problems.append(f"export unstable feature {feature}: "
+                            f"{'on' if feature in features else 'off'}, requested "
+                            f"{'on' if feature in wanted else 'off'}")
+    if "export-json" not in features:
+        problems.append("export lacks the export-json feature")
+    want_timeout = timeout_seconds(request["harness_timeout"])
+    if export.get("harness_timeout_s") != want_timeout:
+        problems.append(f"export harness_timeout_s {export.get('harness_timeout_s')} "
+                        f"!= {want_timeout}")
+    cbmc_args = (export.get("configuration") or {}).get("cbmc_args") or []
+    if not any(cbmc_args[i:i + 2] == ["--object-bits", "12"] for i in range(len(cbmc_args))):
+        problems.append(f"export cbmc_args {cbmc_args} lack --object-bits 12")
+    return problems
+
+
 def cmd_collect(args):
     out_dir = os.path.abspath(args.out)
     request = load_json(os.path.join(out_dir, "request.json"))
@@ -502,13 +546,21 @@ def cmd_collect(args):
     kani_json = os.path.join(out_dir, "kani.json")
     if os.path.exists(kani_json):
         identity = load_json(kani_json)
+    elif args.kani_dir and os.path.isdir(os.path.join(args.kani_dir, ".git")):
+        # The run step was cut before run-invocation.sh wrote kani.json.
+        try:
+            identity = {"head": git(args.kani_dir, "rev-parse", "HEAD"),
+                        "tree": git(args.kani_dir, "rev-parse", "HEAD^{tree}"),
+                        "source": "kani_build read by collect"}
+        except Exception as err:  # noqa: BLE001 - recorded, not fatal
+            identity = {"error": str(err)}
     expected = request["kani"]
     if identity.get("head") != expected["commit"]:
         problems.append(f"kani_build HEAD {identity.get('head')} != {expected['commit']}")
     if identity.get("tree") != expected["tree"]:
         problems.append(f"kani_build tree {identity.get('tree')} != {expected['tree']}")
-    if export is not None and export.get("kani_commit") not in (None, expected["commit"]):
-        problems.append(f"export kani_commit {export.get('kani_commit')} != {expected['commit']}")
+    if export is not None:
+        problems += export_config_problems(export, request)
     if export is not None and export.get("kani_commit_dirty"):
         warnings.append("export reports a dirty Kani build")
     if identity.get("dirty_tracked_files"):
@@ -681,6 +733,43 @@ def read_csv(path):
         return list(csv.DictReader(handle))
 
 
+def complete_census_rows(rows, summaries, configs, harness_rows):
+    """Mark identity per row and add a NOT_RUN row for every expected (config, harness) pair that
+    no downloaded census artifact reports. Control rows (partition 0) pass through unchanged."""
+    identity = {s["invocation"]: bool(s.get("identity_ok")) for s in summaries}
+    parts = configs["census"]["partitions"]
+    out, seen, problems = [], set(), []
+    for row in rows:
+        row["identity_ok"] = "true" if identity.get(row["invocation"], False) else "false"
+        if row["partition"] != "0":
+            key = (row["config"], row["harness"])
+            if key in seen:
+                problems.append(f"duplicate census row {key}")
+                continue
+            seen.add(key)
+        out.append(row)
+    for config, cfg in configs["configs"].items():
+        for index, item in enumerate(harness_rows):
+            if (config, item["harness"]) in seen:
+                continue
+            partition = index % parts + 1
+            out.append({**{k: "" for k in CSV_FIELDS}, "config": config,
+                        "invocation": f"{config}-p{partition}", "kani": cfg["kani"],
+                        "kani_commit": configs["kani"][cfg["kani"]]["commit"],
+                        "flags": " ".join(cfg["flags"]), "partition": str(partition),
+                        "harness": item["harness"], "kind": item["kind"], "outcome": "NOT_RUN",
+                        "failed_description": "no result in the downloaded artifacts",
+                        "result_source": "MISSING_ARTIFACT", "identity_ok": "n/a"})
+    return out, problems
+
+
+def census_counted(rows):
+    """Census rows that enter the counts: identity confirmed, or no result at all (NOT_RUN from
+    a missing artifact). Rows of an invocation that failed its identity checks and controls are
+    left out."""
+    return [r for r in rows if r["partition"] != "0" and r.get("identity_ok") in ("true", "n/a")]
+
+
 def cmd_aggregate(args):
     rows, summaries = [], []
     for path in sorted(glob.glob(os.path.join(args.input, "**", "results.csv"), recursive=True)):
@@ -688,6 +777,8 @@ def cmd_aggregate(args):
         summary_path = os.path.join(os.path.dirname(path), "summary.json")
         if os.path.exists(summary_path):
             summaries.append(load_json(summary_path))
+    configs = load_configs()
+    rows, problems = complete_census_rows(rows, summaries, configs, load_harnesses())
     std_part = {}
     for path in glob.glob(os.path.join(args.input, "**", "std-partitions.tsv"), recursive=True):
         with open(path, encoding="utf-8", newline="") as handle:
@@ -699,7 +790,7 @@ def cmd_aggregate(args):
             for rec in csv.DictReader(handle, delimiter="\t"):
                 baseline[rec["harness"]] = rec
     os.makedirs(args.out, exist_ok=True)
-    fields = CSV_FIELDS + ["std_partition", "a_outcome", "a_verification_time_s"]
+    fields = CSV_FIELDS + ["identity_ok", "std_partition", "a_outcome", "a_verification_time_s"]
     with open(os.path.join(args.out, "ub-census.csv"), "w", encoding="utf-8",
               newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -712,23 +803,40 @@ def cmd_aggregate(args):
             writer.writerow({k: row.get(k, "") for k in fields})
     write_json(os.path.join(args.out, "summaries.json"), summaries)
     with open(os.path.join(args.out, "SUMMARY.md"), "w", encoding="utf-8") as handle:
-        handle.write(render_summary(rows, summaries, baseline, std_part))
-    print(f"aggregated {len(rows)} rows from {len(summaries)} invocations")
+        handle.write(render_summary(rows, summaries, baseline, std_part, problems))
+    n_census = sum(r["partition"] != "0" for r in rows)
+    print(f"aggregated {n_census} census rows ({len(census_counted(rows))} counted) and "
+          f"{len(rows) - n_census} control rows from {len(summaries)} invocations")
     return 0
 
 
-def render_summary(rows, summaries, baseline, std_part):
-    census = [r for r in rows if r["partition"] != "0"]
-    configs = sorted({r["config"] for r in census})
-    lines = ["# SmallSort UB census", "", "Diagnostic, proof_credit=NONE.", "",
-             "| Config | Kani | " + " | ".join(STATUS_ORDER) + " | VT sum s |",
-             "| --- | --- | " + " | ".join("---:" for _ in STATUS_ORDER) + " | ---: |"]
+SUMMARY_COLUMNS = ["VERIFIED", "FAILED", "UNSUPPORTED", "FAILED_NO_CHECK", "TIMEOUT", "OOM_CAP",
+                   "OOM_OTHER", "CRASH", "NOT_RUN"]
+
+
+def summary_bucket(row):
+    if row["outcome"] == "OOM":
+        return "OOM_CAP" if row.get("oom_source") == "CENSUS_RSS_CAP" else "OOM_OTHER"
+    return row["outcome"]
+
+
+def render_summary(rows, summaries, baseline, std_part, problems=()):
+    census = census_counted(rows)
+    excluded = [r for r in rows if r["partition"] != "0" and r.get("identity_ok") == "false"]
+    configs = sorted({r["config"] for r in rows if r["partition"] != "0"})
+    lines = ["# SmallSort UB census", "", "Diagnostic, proof_credit=NONE. Counts use only rows "
+             "whose invocation passed the identity checks; controls are listed separately. "
+             "OOM_CAP is the census per-process CBMC cap, which the organizer CI does not have.",
+             "", "| Config | Kani | " + " | ".join(SUMMARY_COLUMNS) + " | Excluded | VT sum s |",
+             "| --- | --- | " + " | ".join("---:" for _ in SUMMARY_COLUMNS) + " | ---: | ---: |"]
     for config in configs:
         sel = [r for r in census if r["config"] == config]
+        kani = next((r["kani"] for r in rows if r["config"] == config), "")
         vt = sum(float(r["verification_time_s"] or 0) for r in sel)
-        lines.append(f"| {config} | {sel[0]['kani']} | " +
-                     " | ".join(str(sum(r["outcome"] == s for r in sel)) for s in STATUS_ORDER) +
-                     f" | {vt:.1f} |")
+        lines.append(f"| {config} | {kani} | " +
+                     " | ".join(str(sum(summary_bucket(r) == c for r in sel))
+                                for c in SUMMARY_COLUMNS) +
+                     f" | {sum(r['config'] == config for r in excluded)} | {vt:.1f} |")
     lines += ["", "## VT by standard CI partition (Ubuntu, s)", "",
               "| Config | " + " | ".join(f"p{p}" for p in range(1, 5)) + " |",
               "| --- | " + " | ".join("---:" for _ in range(4)) + " |"]
@@ -756,13 +864,17 @@ def render_summary(rows, summaries, baseline, std_part):
         if float(r["verification_time_s"] or 0) > 120:
             lines.append(f"- {r['config']} `{r['harness']}` {r['outcome']} "
                          f"{r['verification_time_s']} s, RSS {r['cbmc_peak_rss_kib']} KiB")
-    lines += ["", "## Controls", "", "| Invocation | Root | Outcome | Verdict | Failed | "
-              "Location |", "| --- | --- | --- | --- | ---: | --- |"]
+    lines += ["", "## Controls", "", "| Invocation | Identity | Root | Outcome | Verdict | Failed "
+              "| Exactly one | Location |", "| --- | --- | --- | --- | --- | ---: | --- | --- |"]
     for summary in sorted(summaries, key=lambda s: s["invocation"]):
         for root, v in sorted((summary.get("control") or {}).items()):
-            lines.append(f"| {summary['invocation']} | {root} | {v['outcome']} | {v['verdict']} "
-                         f"| {v['n_failed']} | {v['failed_location']} |")
+            lines.append(f"| {summary['invocation']} | "
+                         f"{'ok' if summary.get('identity_ok') else 'FAILED'} | {root} | "
+                         f"{v['outcome']} | {v['verdict']} | {v['n_failed']} | "
+                         f"{v.get('exactly_one_failed_check', '')} | {v['failed_location']} |")
     lines += ["", "## Invocation problems", ""]
+    for problem in problems:
+        lines.append(f"- aggregate: {problem}")
     for summary in sorted(summaries, key=lambda s: s["invocation"]):
         if summary["problems"]:
             lines.append(f"- {summary['invocation']}: " + "; ".join(summary["problems"]))
@@ -796,6 +908,7 @@ def main(argv=None):
     p = sub.add_parser("collect")
     p.add_argument("--out", required=True)
     p.add_argument("--metadata-root", default="")
+    p.add_argument("--kani-dir", default="")
     p.set_defaults(func=cmd_collect)
     p = sub.add_parser("discover")
     p.add_argument("--list", required=True)
