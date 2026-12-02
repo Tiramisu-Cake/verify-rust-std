@@ -174,8 +174,8 @@ jobs:
       - name: Identity and completeness
         run: |
           s="$RUNNER_TEMP/census/${{ matrix.id }}/summary.json"
-          jq '{identity_ok, export_present, counts, problems, resources, memguard_kills,
-               min_mem_available_kib}' "$s"
+          jq '{identity_ok, export_present, counts, problems, warnings, resources,
+               memguard_kills, memguard_orphan_kills, min_mem_available_kib}' "$s"
           jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"
                  and .counts.NOT_RUN == 0' "$s" > /dev/null
 

@@ -683,7 +683,8 @@ class CrossRunAggregateTests(unittest.TestCase):
         write(os.path.join(reuse, "artifacts", "ub-census-summary", "ub-census.csv"), "x\n")
         census.write_json(os.path.join(reuse, "run.json"), {
             "id": cls.RUN1, "head_sha": cls.HEAD1, "head_branch": "ci/ch8-ub-census-20261202",
-            "path": ".github/workflows/ch8-ub-census.yml", "conclusion": "failure"})
+            "path": ".github/workflows/ch8-ub-census.yml", "conclusion": "failure",
+            "status": "completed", "run_attempt": 1})
         request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
         census.write_json(os.path.join(tree, "request.json"), request)
 
@@ -751,6 +752,9 @@ class CrossRunAggregateTests(unittest.TestCase):
         cases = [
             (edit_json(os.path.join(reuse, "run.json"), head_sha="f" * 40), "run head_sha"),
             (edit_json(os.path.join(reuse, "run.json"), head_branch="main"), "run head_branch"),
+            (edit_json(os.path.join(reuse, "run.json"), conclusion="success"), "run conclusion"),
+            (edit_json(os.path.join(reuse, "run.json"), run_attempt=2), "run run_attempt"),
+            (edit_json(os.path.join(reuse, "run.json"), status="in_progress"), "run status"),
             (edit_request(os.path.join(v1p2, "request.json"),
                           lambda d: d["kani"].update(commit="0" * 40)), "Kani commit 0000"),
             (edit_request(os.path.join(v1p2, "request.json"),
@@ -776,6 +780,32 @@ class CrossRunAggregateTests(unittest.TestCase):
                             (needle, meta["identity_problems"]))
             self.assertIn("## Cross-run identity\n\nFAILED:", md)
 
+    def test_failed_invocations_leave_the_counts(self):
+        reuse = os.path.join("reuse", str(self.RUN1))
+        v1p2 = os.path.join(reuse, "artifacts", "ub-census-V1-p2", "V1-p2", "request.json")
+
+        def foreign_kani(tree):
+            doc = census.load_json(os.path.join(tree, v1p2))
+            doc["kani"]["commit"] = "0" * 40
+            census.write_json(os.path.join(tree, v1p2), doc)
+        rc, meta, rows, md = self.aggregate(foreign_kani)
+        self.assertEqual(rc, 1)
+        # Only V1-p2 (62 harnesses) is excluded; the other V1 partitions still count.
+        self.assertIn("| V1 | v1 | 185 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 62 | 185.0 |", md)
+        self.assertEqual({r["identity_ok"] for r in rows if r["invocation"] == "V1-p2"},
+                         {"false"})
+
+        def foreign_run(tree):
+            doc = census.load_json(os.path.join(tree, reuse, "run.json"))
+            doc["head_sha"] = "f" * 40
+            census.write_json(os.path.join(tree, reuse, "run.json"), doc)
+        rc, meta, rows, md = self.aggregate(foreign_run)
+        self.assertEqual(rc, 1)
+        # Everything taken from that run leaves the counts; this run's U and U2 stay.
+        self.assertIn("| V0 | pin | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247 | 0.0 |", md)
+        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247.0 |", md)
+        self.assertIn("| v1-V1 | run 46909974898 | FAILED |", md)
+
 
 class GateTests(unittest.TestCase):
     def test_gate(self):
@@ -793,8 +823,8 @@ class GateTests(unittest.TestCase):
             req = {"schema": "ch8-ub-census-run-request-v2", "branch": "ci/x", "go": True,
                    "attempt": 1, "inputs_sha256": digests,
                    "run": {"census_configs": ["U", "U2"], "controls": [], "discover": False},
-                   "reuse": [{"run_id": 7, "head_sha": "a" * 40,
-                              "census_configs": ["V0", "V1", "V2"],
+                   "reuse": [{"run_id": 7, "head_sha": "a" * 40, "conclusion": "failure",
+                              "run_attempt": 1, "census_configs": ["V0", "V1", "V2"],
                               "controls": ["pin", "v1", "v2", "u2"], "discover": True}]}
             census.write_json(os.path.join(tmp, "RUN-REQUEST.json"), req)
             old = census.HERE
@@ -832,8 +862,8 @@ class GateTests(unittest.TestCase):
     def test_selection_must_be_explicit_and_complete(self):
         configs = census.load_configs()
         good = {"run": {"census_configs": ["U", "U2"], "controls": [], "discover": False},
-                "reuse": [{"run_id": 7, "head_sha": "a" * 40,
-                           "census_configs": ["V0", "V1", "V2"],
+                "reuse": [{"run_id": 7, "head_sha": "a" * 40, "conclusion": "failure",
+                           "run_attempt": 1, "census_configs": ["V0", "V1", "V2"],
                            "controls": ["pin", "v1", "v2", "u2"], "discover": True}]}
         self.assertEqual(census.check_selection(good, configs), [])
         full = {"run": {"census_configs": list(configs["configs"]),
@@ -856,6 +886,8 @@ class GateTests(unittest.TestCase):
             (lambda r: r["run"].update(discover=True), "exactly one source"),
             (lambda r: r["reuse"][0].update(head_sha="906c3338a4"), "full commit id"),
             (lambda r: r["reuse"][0].update(run_id="7"), "not an integer"),
+            (lambda r: r["reuse"][0].pop("conclusion"), "conclusion must name"),
+            (lambda r: r["reuse"][0].update(run_attempt=0), "run_attempt must be"),
             (lambda r: r["run"]["census_configs"].append("W"), "unknown census_configs entry W"),
         ]
         for mutate, needle in cases:
@@ -871,8 +903,10 @@ class GateTests(unittest.TestCase):
         self.assertEqual(census.check_selection(req, census.load_configs()), [])
         self.assertEqual(req["run"], {"census_configs": ["U", "U2"], "controls": [],
                                       "discover": False})
-        self.assertEqual([(e["run_id"], e["head_sha"]) for e in req["reuse"]],
-                         [(46909974898, "906c3338a436c290a76f393fc174476a06310174")])
+        self.assertEqual([(e["run_id"], e["head_sha"], e["conclusion"], e["run_attempt"])
+                          for e in req["reuse"]],
+                         [(46909974898, "906c3338a436c290a76f393fc174476a06310174", "failure",
+                           1)])
 
 
 FAKE_CBMC = """#!/usr/bin/python3 -I
@@ -891,6 +925,16 @@ if mode == "hog":
 if mode == "segv":
     os.kill(os.getpid(), signal.SIGSEGV)
 if mode == "sleep":
+    time.sleep(60)
+if mode.startswith("tree_"):
+    # Like CBMC with --external-sat-solver: the solver is a child process in CBMC's group.
+    import subprocess
+    body = {"tree_hog": "b=[]\\nwhile True:\\n b.append(bytearray(16*1024*1024)); time.sleep(0.05)",
+            "tree_exit": "time.sleep(60)", "tree_sleep": "time.sleep(60)"}[mode]
+    child = subprocess.Popen([sys.executable, "-I", "-c", "import time\\n" + body])
+    open(os.environ["FAKE_CHILD_PID_FILE"], "w").write(str(child.pid))
+    if mode == "tree_exit":
+        sys.exit(0)
     time.sleep(60)
 """
 
@@ -914,7 +958,92 @@ class WrapperTests(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def records(self):
-        return [json.loads(line) for line in open(self.log)]
+        with open(self.log) as handle:
+            return [json.loads(line) for line in handle]
+
+    def child_pid(self, path):
+        for _ in range(200):
+            if os.path.exists(path) and open(path).read():
+                break
+            time.sleep(0.05)
+        with open(path) as handle:
+            return int(handle.read())
+
+    @staticmethod
+    def alive(pid):
+        try:
+            with open(f"/proc/{pid}/stat") as handle:
+                return handle.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
+    def wait_dead(self, pid):
+        for _ in range(100):
+            if not self.alive(pid):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_cap_counts_the_solver_child(self):
+        child_file = os.path.join(self.tmp, "solver.pid")
+        proc = subprocess.run(["cbmc", "/w/x.out"], capture_output=True, timeout=60,
+                              env=dict(self.env, FAKE_MODE="tree_hog",
+                                       FAKE_CHILD_PID_FILE=child_file,
+                                       CENSUS_RSS_CAP_KIB=str(200 * 1024)))
+        self.assertEqual(proc.returncode, 137)
+        end = [r for r in self.records() if r["event"] == "end"][0]
+        self.assertTrue(end["capped"])
+        self.assertGreater(end["group_peak_kib"], 200 * 1024)
+        self.assertGreaterEqual(end["max_procs"], 2)
+        # CBMC itself stayed small: only the group sum could reach the cap.
+        self.assertLess(end["ru_maxrss_kib"], 200 * 1024)
+        self.assertTrue(self.wait_dead(self.child_pid(child_file)), "solver outlived the cap")
+
+    def test_solver_does_not_outlive_cbmc(self):
+        child_file = os.path.join(self.tmp, "solver.pid")
+        proc = subprocess.run(["cbmc", "/w/x.out"], capture_output=True, timeout=60,
+                              env=dict(self.env, FAKE_MODE="tree_exit",
+                                       FAKE_CHILD_PID_FILE=child_file))
+        self.assertEqual(proc.returncode, 0)
+        self.assertTrue(self.wait_dead(self.child_pid(child_file)))
+        end = [r for r in self.records() if r["event"] == "end"][0]
+        self.assertEqual(end["leftovers_killed"], 1)
+
+    def test_memguard_reaps_orphans_and_kills_whole_groups(self):
+        out = os.path.join(self.tmp, "inv")
+        os.makedirs(out)
+        log = os.path.join(out, "cbmc-rss.jsonl")
+        env = dict(self.env, FAKE_MODE="tree_sleep", CENSUS_RSS_LOG=log)
+        # 1. A harness timeout: kani-driver SIGKILLs the shim, CBMC follows (PDEATHSIG), and
+        #    the solver is left behind until the memguard removes it.
+        orphan_file = os.path.join(self.tmp, "orphan.pid")
+        shim = subprocess.Popen(["cbmc", "/w/core-1_a.out"], stdout=subprocess.DEVNULL,
+                                env=dict(env, FAKE_CHILD_PID_FILE=orphan_file))
+        orphan = self.child_pid(orphan_file)
+        shim.kill()
+        shim.wait()
+        time.sleep(0.5)
+        self.assertTrue(self.alive(orphan), "test setup: the solver should be orphaned")
+        census.main(["memguard", "--out", out, "--min-available-kib", "0", "--once",
+                     "--print-every", "1000"])
+        self.assertTrue(self.wait_dead(orphan), "memguard left the orphaned solver")
+        # 2. Below the floor the whole group dies: CBMC and its solver.
+        solver_file = os.path.join(self.tmp, "solver.pid")
+        shim = subprocess.Popen(["cbmc", "/w/core-1_b.out"], stdout=subprocess.DEVNULL,
+                                env=dict(env, FAKE_CHILD_PID_FILE=solver_file))
+        solver = self.child_pid(solver_file)
+        census.main(["memguard", "--out", out, "--min-available-kib", str(10 ** 12), "--once",
+                     "--print-every", "1000"])
+        self.assertEqual(shim.wait(timeout=30), 137)
+        self.assertTrue(self.wait_dead(solver))
+        with open(os.path.join(out, "memguard.jsonl")) as handle:
+            events = [json.loads(line) for line in handle]
+        self.assertEqual([(e["event"], e["goto"], e["procs"]) for e in events],
+                         [("orphan_kill", "/w/core-1_a.out", 1),
+                          ("memguard_kill", "/w/core-1_b.out", 2)])
+        rss = census.rss_by_harness(log, {"core-1_a": "a", "core-1_b": "b"},
+                                    os.path.join(out, "memguard.jsonl"))
+        self.assertEqual((rss["a"]["guarded"], rss["b"]["guarded"]), (False, True))
 
     def test_passthrough_and_rss(self):
         proc = subprocess.run(["cbmc", "--flag", "/w/core-1_h.out", "--json-ui"],
@@ -953,17 +1082,10 @@ class WrapperTests(unittest.TestCase):
                 break
             time.sleep(0.05)
         time.sleep(0.5)
-        child = int(open(self.pidfile).read())
+        child = self.child_pid(self.pidfile)
         proc.kill()
         proc.wait()
-        for _ in range(100):
-            if not os.path.exists(f"/proc/{child}") or \
-                    open(f"/proc/{child}/stat").read().split()[2] == "Z":
-                break
-            time.sleep(0.05)
-        alive = os.path.exists(f"/proc/{child}") and \
-            open(f"/proc/{child}/stat").read().split()[2] != "Z"
-        self.assertFalse(alive, "real cbmc outlived the killed shim")
+        self.assertTrue(self.wait_dead(child), "real cbmc outlived the killed shim")
         self.assertTrue(any(r["event"] == "beat" for r in self.records()))
 
     def test_memguard_kills_the_largest_live_cbmc(self):
@@ -995,26 +1117,48 @@ class WrapperTests(unittest.TestCase):
 
     def test_guard_step_choice(self):
         proc = os.path.join(self.tmp, "proc")
-        for pid, comm, rss in ((101, "cbmc", 5000), (102, "cbmc", 9000), (103, "bash", 99999)):
-            write(os.path.join(proc, str(pid), "comm"), comm + "\n")
+
+        def fake(pid, comm, pgrp, rss, state="S"):
+            write(os.path.join(proc, str(pid), "stat"), f"{pid} ({comm}) {state} 1 {pgrp} 0\n")
             write(os.path.join(proc, str(pid), "status"), f"Name: x\nVmRSS:\t{rss} kB\n")
+        fake(101, "cbmc", 101, 5000)
+        fake(201, "kissat", 101, 4000)          # group 101: CBMC + solver = 9000
+        fake(102, "cbmc", 102, 8000)            # group 102: 8000
+        fake(103, "bash", 103, 99999)           # pid 103 reused as leader of a new group
+        fake(205, "kissat", 105, 7000)          # group 105: CBMC gone, solver left
+        fake(206, "kissat", 106, 0, state="Z")  # group 106: only a zombie left
+        fake(107, "sleep", 1, 10)               # pid 107 reused, not a group leader
+        fake(207, "kissat", 107, 6000)          # group 107: CBMC gone, solver left
         log = os.path.join(self.tmp, "rss.jsonl")
         with open(log, "w") as handle:
-            for pid in (101, 102, 103, 104):
+            for pid in (101, 102, 103, 104, 105, 106, 107):
                 handle.write(json.dumps({"event": "start", "pid": pid, "goto": f"/g{pid}.out"})
                              + "\n")
             handle.write(json.dumps({"event": "end", "pid": 104, "goto": "/g104.out"}) + "\n")
         live = census.LiveCbmc(log, proc)
         killed = []
         guard = os.path.join(self.tmp, "guard.jsonl")
-        kill = lambda pid, sig: killed.append((pid, sig))  # noqa: E731
-        self.assertIsNone(census.guard_step(live, 2000, 1000, guard, kill))
-        self.assertIsNone(census.guard_step(live, 500, 0, guard, kill))
-        rec = census.guard_step(live, 500, 1000, guard, kill)
-        self.assertEqual((rec["pid"], rec["rss_kib"], killed), (102, 9000, [(102, 9)]))
-        # 103 is no longer a cbmc process (pid reuse) and 104 ended: never candidates.
-        self.assertEqual(census.guard_step(live, 500, 1000, guard, kill)["pid"], 101)
-        self.assertIsNone(census.guard_step(live, 500, 1000, guard, kill))
+
+        def kill(pgid, sig):
+            killed.append((pgid, sig))
+            for pid in os.listdir(proc):  # the fake kernel: the group's processes vanish
+                with open(os.path.join(proc, pid, "stat")) as handle:
+                    if int(handle.read().split()[4]) == pgid:
+                        shutil.rmtree(os.path.join(proc, pid))
+        recs = census.guard_step(live, 2000, 1000, guard, kill)
+        self.assertEqual([(r["event"], r["pgid"], r["rss_kib"]) for r in recs],
+                         [("orphan_kill", 105, 7000), ("orphan_kill", 107, 6000)])
+        self.assertEqual(census.guard_step(live, 2000, 1000, guard, kill), [])
+        recs = census.guard_step(live, 500, 1000, guard, kill)
+        self.assertEqual([(r["event"], r["pgid"], r["rss_kib"], r["procs"]) for r in recs],
+                         [("memguard_kill", 101, 9000, 2)])
+        self.assertEqual(census.guard_step(live, 500, 0, guard, kill), [])
+        self.assertEqual([r["pgid"] for r in census.guard_step(live, 500, 1000, guard, kill)],
+                         [102])
+        self.assertEqual(census.guard_step(live, 500, 1000, guard, kill), [])
+        # The reused leader 103, the zombie and pid 107 itself were never signalled.
+        self.assertEqual([k[0] for k in killed], [105, 107, 101, 102])
+        self.assertTrue(os.path.isdir(os.path.join(proc, "103")))
 
     def test_no_real_cbmc(self):
         os.remove(os.path.join(self.real, "cbmc"))
@@ -1076,6 +1220,32 @@ class RunInvocationTests(unittest.TestCase):
             # During the run, <std>/result_output_dir was a symlink to the invocation dir.
             self.assertEqual(open(os.path.join(tmp, "link")).read().strip(),
                              os.path.join(os.path.realpath(out), "result_output_dir"))
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_dead_memguard_is_reported(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            std = fake_std(os.path.join(tmp, "std"))
+            write(os.path.join(std, "scripts", "run-kani.sh"),
+                  "#!/usr/bin/env bash\nsleep 2\nexit 0\n", 0o755)
+            shim = os.path.join(tmp, "shim")
+            write(os.path.join(shim, "cbmc"), "#!/bin/sh\nexit 0\n", 0o755)
+            out = os.path.join(tmp, "inv")
+            census.main(["prepare", "--config", "U", "--partition", "1", "--std", std,
+                         "--out", out])
+            req = census.load_json(os.path.join(out, "request.json"))
+            req["memguard_min_available_kib"] = "not-a-number"  # the memguard exits at once
+            census.write_json(os.path.join(out, "request.json"), req)
+            proc = subprocess.run(["bash", os.path.join(HERE, "run-invocation.sh"), std, out],
+                                  env=dict(os.environ, PATH=f"{shim}:/usr/bin:/bin"),
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("memguard exited early with status 2", proc.stderr)
+            census.main(["collect", "--out", out])
+            summary = census.load_json(os.path.join(out, "summary.json"))
+            self.assertTrue(any("memguard exited early (status 2)" in w
+                                for w in summary["warnings"]), summary["warnings"])
         finally:
             shutil.rmtree(tmp)
 

@@ -32,9 +32,11 @@ rm -rf "$std/result_output_dir" "$out/result_output_dir"
 mkdir -p "$out/result_output_dir"
 ln -s "$out/result_output_dir" "$std/result_output_dir"
 
-# memavailable.tsv every 5 s, a memory line in the job log every 60 s (it survives a runner that
-# dies before the upload), and the floor: below memguard_min_available_kib of free memory the
-# largest live CBMC is killed, so the runner keeps enough memory to record and upload results.
+# memavailable.tsv every 5 s, a memory line in the job log every 60 s (the job log usually
+# outlives a runner that dies before the upload), orphan cleanup (a SAT solver left behind by a
+# killed CBMC), and the floor: below memguard_min_available_kib of free memory the largest live
+# CBMC process group (CBMC and its solver) is killed, so the runner keeps enough memory to record
+# and upload results.
 python3 -I "$here/census.py" memguard --out "$out" \
   --min-available-kib "$(jq -r '.memguard_min_available_kib // 0' "$out/request.json")" &
 sampler=$!
@@ -49,7 +51,15 @@ set +e
   | python3 -I "$here/census.py" stamp | tee "$out/run-kani.stamped.log"
 status=${PIPESTATUS[0]}
 set -e
-kill "$sampler" 2>/dev/null || true
+# A memguard that died early left the run without memory protection; record it for collect.
+if kill -0 "$sampler" 2>/dev/null; then
+  kill "$sampler" 2>/dev/null || true
+else
+  guard_status=0
+  wait "$sampler" || guard_status=$?
+  echo "$guard_status" > "$out/memguard.dead"
+  echo "census: memguard exited early with status $guard_status" >&2
+fi
 echo "$status" > "$out/run-kani.exit"
 
 rm -f "$std/result_output_dir"

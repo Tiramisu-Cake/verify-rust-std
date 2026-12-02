@@ -349,6 +349,12 @@ def check_selection(request, configs):
             problems.append(f"reuse: run_id {entry.get('run_id')!r} is not an integer")
         if not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("head_sha", ""))):
             problems.append(f"reuse {entry.get('run_id')}: head_sha must be a full commit id")
+        if entry.get("conclusion") not in ("success", "failure", "cancelled"):
+            problems.append(f"reuse {entry.get('run_id')}: conclusion must name the run's "
+                            "expected conclusion (success, failure or cancelled)")
+        attempt = entry.get("run_attempt")
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            problems.append(f"reuse {entry.get('run_id')}: run_attempt must be an integer >= 1")
     if len({e.get("run_id") for e in reuse}) != len(reuse):
         problems.append("reuse: a run is listed twice")
     for key, universe, owner in (("census config", all_configs, owner_cfg),
@@ -434,9 +440,42 @@ def append_jsonl(path, record):
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
+def proc_table(proc_root="/proc"):
+    """pid -> (comm, state, pgrp, VmRSS KiB) for each readable process under proc_root."""
+    table = {}
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return table
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        base = os.path.join(proc_root, entry)
+        try:
+            with open(os.path.join(base, "stat"), "rb") as handle:
+                head, rest = handle.read().rsplit(b")", 1)
+            fields = rest.split()
+            comm = head.split(b"(", 1)[1].decode(errors="replace")
+            state, pgrp = fields[0].decode(), int(fields[2])
+        except (OSError, ValueError, IndexError):
+            continue
+        rss = 0
+        try:
+            with open(os.path.join(base, "status"), encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("VmRSS:"):
+                        rss = int(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            pass
+        table[int(entry)] = (comm, state, pgrp, rss)
+    return table
+
+
 class LiveCbmc:
-    """CBMC processes the shim reported as started and not yet ended (cbmc-rss.jsonl, read
-    incrementally), with their current RSS from /proc."""
+    """Process groups the shim started, one per CBMC with the CBMC pid as group id (read
+    incrementally from cbmc-rss.jsonl). A group is CBMC plus its children, such as an external
+    SAT solver. A group whose CBMC is gone but which still has live members is an orphan: its
+    CBMC was killed (harness timeout, cap) and left the solver behind."""
 
     def __init__(self, log_path, proc_root="/proc"):
         self.log_path, self.proc_root, self.offset, self.live = log_path, proc_root, 0, {}
@@ -460,57 +499,65 @@ class LiveCbmc:
             elif rec.get("event") == "end":
                 self.live.pop(rec.get("pid"), None)
 
+    def scan(self):
+        """(groups, orphans), each a list of (group RSS KiB, pgid, goto, live members), largest
+        first. Zombies are not members. A group with neither its CBMC nor members is dropped."""
+        self.refresh()
+        table = proc_table(self.proc_root)
+        members = {}
+        for pid, (_comm, state, pgrp, rss) in table.items():
+            if pgrp in self.live and state != "Z":
+                members.setdefault(pgrp, []).append(rss)
+        groups, orphans = [], []
+        for pgid, goto in list(self.live.items()):
+            leader = table.get(pgid)
+            leads = leader is not None and leader[2] == pgid
+            sizes = members.get(pgid, [])
+            entry = (sum(sizes), pgid, goto, len(sizes))
+            if leads and leader[0] == "cbmc":
+                groups.append(entry)
+            elif leads or not sizes:
+                # Either the pid now leads an unrelated new group (pid reuse), which is never
+                # touched, or nothing of the group is left.
+                self.live.pop(pgid, None)
+            else:
+                orphans.append(entry)
+        return sorted(groups, reverse=True), sorted(orphans, reverse=True)
+
     def sizes(self):
-        """(rss_kib, pid, goto) of each live CBMC, largest first. A pid that is gone or no longer
-        a process named cbmc (pid reuse) is dropped."""
-        out = []
-        for pid, goto in list(self.live.items()):
-            base = os.path.join(self.proc_root, str(pid))
-            try:
-                with open(os.path.join(base, "comm"), encoding="utf-8") as handle:
-                    comm = handle.read().strip()
-                rss = 0
-                with open(os.path.join(base, "status"), encoding="utf-8") as handle:
-                    for line in handle:
-                        if line.startswith("VmRSS:"):
-                            rss = int(line.split()[1])
-            except (OSError, ValueError, IndexError):
-                self.live.pop(pid, None)
-                continue
-            if comm != "cbmc":
-                self.live.pop(pid, None)
-                continue
-            out.append((rss, pid, goto))
-        return sorted(out, reverse=True)
+        return self.scan()[0]
 
 
-def guard_step(live, available_kib, floor_kib, guard_log, kill=os.kill):
-    """Below the floor, SIGKILL the largest live CBMC and record it. The shim then exits 137 and
-    kani-driver reports OUT_OF_MEMORY for that harness; collect marks it CENSUS_MEMGUARD."""
-    if not floor_kib or available_kib >= floor_kib:
-        return None
-    live.refresh()
-    sizes = live.sizes()
-    if not sizes:
-        return None
-    rss, pid, goto = sizes[0]
-    try:
-        kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return None
-    live.live.pop(pid, None)
-    record = {"event": "memguard_kill", "pid": pid, "goto": goto, "rss_kib": rss,
-              "available_kib": available_kib, "floor_kib": floor_kib,
-              "t": round(time.time(), 3)}
-    append_jsonl(guard_log, record)
-    return record
+def guard_step(live, available_kib, floor_kib, guard_log, kill=os.killpg):
+    """Kill every orphan group (its CBMC is gone), then, below the floor, the largest live CBMC
+    group. Killing a group kills CBMC and its solver together; the shim then exits 137 and
+    kani-driver reports OUT_OF_MEMORY, which collect marks CENSUS_MEMGUARD. Returns the records
+    written to memguard.jsonl."""
+    groups, orphans = live.scan()
+    records = []
+    victims = [("orphan_kill", o) for o in orphans]
+    if floor_kib and available_kib < floor_kib and groups:
+        victims.append(("memguard_kill", groups[0]))
+    for event, (rss, pgid, goto, procs) in victims:
+        try:
+            kill(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            continue
+        if event == "memguard_kill":
+            live.live.pop(pgid, None)
+        record = {"event": event, "pid": pgid, "pgid": pgid, "goto": goto, "rss_kib": rss,
+                  "procs": procs, "available_kib": available_kib, "floor_kib": floor_kib,
+                  "t": round(time.time(), 3)}
+        append_jsonl(guard_log, record)
+        records.append(record)
+    return records
 
 
 def cmd_memguard(args):
     """Runs beside run-kani.sh until killed. Writes memavailable.tsv (epoch, MemAvailable KiB,
     load) every --tsv-every s, prints a memory line to the job log every --print-every s (the
-    log survives even when the runner dies before the upload), and enforces the floor every
-    --interval s."""
+    job log usually outlives a runner that dies before the upload), and every --interval s
+    removes orphan solver processes and enforces the floor."""
     out_dir = os.path.abspath(args.out)
     live = LiveCbmc(os.path.join(out_dir, "cbmc-rss.jsonl"))
     tsv = os.path.join(out_dir, "memavailable.tsv")
@@ -519,6 +566,11 @@ def cmd_memguard(args):
     while True:
         now = time.time()
         avail = mem_available_kib()
+        if now - last_print >= args.print_every:
+            last_print = now
+            rss = ", ".join(f"{r // 1024}/{n}" for r, _, _, n in live.sizes()) or "none"
+            print(f"census-mem: {time.strftime('%H:%M:%SZ', time.gmtime(now))} MemAvailable "
+                  f"{avail // 1024} MiB; live CBMC groups MiB/procs: {rss}", flush=True)
         if now - last_tsv >= args.tsv_every:
             last_tsv = now
             try:
@@ -528,20 +580,26 @@ def cmd_memguard(args):
                 load = ""
             with open(tsv, "a", encoding="utf-8") as handle:
                 handle.write(f"{int(now)} {avail} {load}\n")
-        record = guard_step(live, avail, args.min_available_kib, guard_log)
-        if record:
-            print(f"census-memguard: MemAvailable {avail} KiB below {args.min_available_kib} "
-                  f"KiB; killed CBMC pid {record['pid']} ({record['goto']}) at RSS "
-                  f"{record['rss_kib']} KiB", flush=True)
-        if now - last_print >= args.print_every:
-            last_print = now
-            live.refresh()
-            rss = ", ".join(str(r // 1024) for r, _, _ in live.sizes()) or "none"
-            print(f"census-mem: {time.strftime('%H:%M:%SZ', time.gmtime(now))} MemAvailable "
-                  f"{avail // 1024} MiB; live CBMC RSS MiB: {rss}", flush=True)
+        for record in guard_step(live, avail, args.min_available_kib, guard_log):
+            what = ("orphaned group of a finished CBMC" if record["event"] == "orphan_kill" else
+                    f"CBMC group, MemAvailable {avail} KiB below {args.min_available_kib} KiB")
+            print(f"census-memguard: killed {what}: pgid {record['pgid']} ({record['goto']}), "
+                  f"{record['procs']} processes, RSS {record['rss_kib']} KiB", flush=True)
         if args.once:
             return 0
         time.sleep(args.interval)
+
+
+def count_events(path, event):
+    count = 0
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    count += json.loads(line).get("event") == event
+                except ValueError:
+                    continue
+    return count
 
 
 def min_available_kib(tsv_path):
@@ -848,6 +906,11 @@ def cmd_collect(args):
         warnings.append("export reports a dirty Kani build")
     if identity.get("dirty_tracked_files"):
         warnings.append(f"kani_build has {identity['dirty_tracked_files']} modified tracked files")
+    dead_guard = os.path.join(out_dir, "memguard.dead")
+    if os.path.exists(dead_guard):
+        with open(dead_guard, encoding="utf-8") as handle:
+            warnings.append(f"memguard exited early (status {handle.read().strip()}): no memory "
+                            "floor and no orphan cleanup for the rest of the run")
     std_json = os.path.join(out_dir, "std.json")
     std = load_json(std_json) if os.path.exists(std_json) else {}
     if (std.get("head"), std.get("tree")) != (request["std_commit"], request["std_tree"]):
@@ -922,6 +985,8 @@ def cmd_collect(args):
         "resources": dict(request_resources(request), memguard_min_available_kib=request.get(
             "memguard_min_available_kib")),
         "memguard_kills": sum(1 for v in rss.values() if v.get("guarded")),
+        "memguard_orphan_kills": count_events(os.path.join(out_dir, "memguard.jsonl"),
+                                              "orphan_kill"),
         "min_mem_available_kib": min_available_kib(os.path.join(out_dir, "memavailable.tsv")),
     }
     if request["kind"] == "control":
@@ -1143,7 +1208,8 @@ def aggregate_sources(args, configs):
 
 
 def reused_run_problems(source, request):
-    """The reused run must be this workflow on this branch at the named commit."""
+    """The reused run must be this workflow on this branch at the named commit, completed,
+    with the conclusion and attempt the request names."""
     if "meta" not in source:
         return []
     label, spec = source["label"], source["spec"]
@@ -1152,7 +1218,9 @@ def reused_run_problems(source, request):
     meta = load_json(source["meta"])
     problems = []
     for key, want in (("id", spec.get("run_id")), ("head_sha", spec.get("head_sha")),
-                      ("head_branch", request.get("branch")), ("path", WORKFLOW_PATH)):
+                      ("head_branch", request.get("branch")), ("path", WORKFLOW_PATH),
+                      ("status", "completed"), ("conclusion", spec.get("conclusion")),
+                      ("run_attempt", spec.get("run_attempt"))):
         if meta.get(key) != want:
             problems.append(f"{label}: run {key} {meta.get(key)!r} != {want!r}")
     return problems
@@ -1218,10 +1286,13 @@ def cmd_aggregate(args):
     checked = request is not None
     identity = check_selection(request, configs) if checked else []
     included, ignored, orphans, std_part = [], [], [], {}
+    # (source, invocation) -> cross-run identity problems; their rows leave the counts.
+    failed, source_problems = {}, {}
     for src in sources:
         spec = src["spec"]
         if checked:
-            identity += reused_run_problems(src, request)
+            source_problems[src["label"]] = reused_run_problems(src, request)
+            identity += source_problems[src["label"]]
         if not os.path.isdir(src["root"]):
             orphans.append(f"{src['label']}: no artifacts at {src['root']}")
             continue
@@ -1270,15 +1341,19 @@ def cmd_aggregate(args):
                     row[key] = value
             row["source"] = inv["source"]
             rows.append(row)
+        key = (inv["source"], inv["name"])
         if checked:
-            identity += invocation_identity(inv, configs, names)
+            own = invocation_identity(inv, configs, names)
+            identity += own
+            if own or source_problems.get(inv["source"]):
+                failed.setdefault(key, []).extend(own + source_problems[inv["source"]])
         if inv["kind"] == "census":
             config = inv["config"]
             source_by_config.setdefault(config, inv["source"])
             if req:
                 shards_by_config[config] = int(req.get("shards", 1))
                 for item in req.get("harnesses", []):
-                    requested.setdefault((config, item["harness"]), []).append(inv["name"])
+                    requested.setdefault((config, item["harness"]), []).append(key)
             entry = resources_by.setdefault(config, {"source": set(), "invocations": 0,
                                                      "jobs": set(), "rss_cap_kib": set(),
                                                      "shards": set(), "memguard": set()})
@@ -1293,9 +1368,12 @@ def cmd_aggregate(args):
     for config in configs["configs"]:
         got = {h for (c, h) in requested if c == config}
         coverage[config] = len(got)
-    for (config, harness), invs in sorted(requested.items()):
-        if len(invs) > 1:
-            identity.append(f"{config}: {harness} requested by {', '.join(invs)}")
+    for (config, harness), keys in sorted(requested.items()):
+        if len(keys) > 1:
+            problem = f"{config}: {harness} requested by {', '.join(k[1] for k in keys)}"
+            identity.append(problem)
+            for key in keys:
+                failed.setdefault(key, []).append(problem)
     if checked:
         tools = {}
         for summary in summaries:
@@ -1304,8 +1382,19 @@ def cmd_aggregate(args):
                     json.dumps(summary["tools"], sort_keys=True))
         for kani, seen in sorted(tools.items()):
             if len(seen) > 1:
-                identity.append(f"Kani {kani}: tool versions differ across invocations: "
-                                + " vs ".join(sorted(seen)))
+                problem = (f"Kani {kani}: tool versions differ across invocations: "
+                           + " vs ".join(sorted(seen)))
+                identity.append(problem)
+                # Which invocation is off cannot be told, so none of this Kani is counted.
+                for summary in summaries:
+                    if summary.get("kani") == kani:
+                        failed.setdefault((summary["source"], summary["invocation"]),
+                                          []).append(problem)
+    for summary in summaries:
+        problems_here = failed.get((summary["source"], summary["invocation"]))
+        if problems_here:
+            summary["identity_ok"] = False
+            summary["cross_run_problems"] = sorted(set(problems_here))
 
     rows, problems = complete_census_rows(rows, summaries, configs, harness_rows,
                                           shards_by_config, source_by_config)
