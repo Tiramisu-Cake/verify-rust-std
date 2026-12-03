@@ -204,3 +204,77 @@ Cargo, rustc, Kani и CBMC локально не запускались. Push, A
 - Ожидания выведены из исходника, сборкой и трассой не подтверждены. Об уверенности — см. конец раздела «Ожидания до прогона».
 - Union-free фикстуры — мои, а не из 5196. Регрессия 5196 на main из-за union ничего не проверяет. Поэтому для предложения отдельного PR против main регрессии придётся писать без `MaybeUninit` — по образцу `copy_model.rs`. Это вывод для следующей стадии, не для этого прогона.
 - Ошибка 3 проверена только в виде ложного срабатывания. Пропуск UB по разбору выше ею одной не вызывается.
+
+## Результат
+
+**Run `47079345018`**, attempt 1, оба job `success`, все шаги workflow `success`, `stop_reason` нет. Артефакты `/root/ch8-artifacts/run-47079345018/ch8-kani5196-diag-47079345018-1-{main,pr}/` ([задание разбора](KANI5196-COPY-ON-MAIN-ANALYSIS-TASK.md)). Все 24 вердикта совпали с ожиданиями из раздела «Ожидания до прогона». Отличие одно — место первого unsupported в `ME-MANY`/`ME-PAST` на main (см. ниже).
+
+### Идентичности
+
+| Поле | main | pr |
+| --- | --- | --- |
+| Trigger | `19f24fe0f143fc2392f46f55671526382e56e691` | тот же |
+| Control tree / единственный родитель | `80f5da962b…` / `467af9cb8d…` | те же |
+| Request SHA-256 | `7f9f65ffc4ce…` | тот же |
+| `selected_pin` | `main` | `pr` |
+| Kani commit / tree (index и attestation) | `02261a064d…` / `599ffac801…`, `model-checking/kani` | `1c6e63b1f7…` / `724e184dc3…`, `feliperodri/kani` |
+| Toolchain, CBMC, Kissat | `nightly-2026-11-23`, 6.11.0, 4.0.1 | те же |
+| `mem_init.rs` SHA-256 (attestation = инвентарь) | `88f260dd…` | `5a8aec68…` |
+| Квитанции `TOOL_SOURCES` | `copy` 100–125: `+= to_offset - from_offset`, в ветке «источник не отслеживается» `bless::<LAYOUT_SIZE>(to_ptr, 1)`, ветки «оставить на месте» нет; `copy_from_location` `MISSING` | `copy` 106–115 вызывает `copy_from_location` 119–151: `tracked_offset - from_offset + to_offset`, `bless(to_ptr, num_elts)` в обеих ветках |
+
+Входные идентичности на старте и при закрытии совпадают в обоих job. SHA-256 всех файлов корней и всех 12 `pairs/*.json` совпадают с `index.json`. Все 24 корня `EXITED`, `COMPLETED`, `checks.json` `COMPLETE`, observer gaps нет. Корень шёл от 0,06 до 1,5 с. `binding.json` у всех 24 `INCOMPLETE`. Это прежний предел binder: guard `core::panicking::panic_nounwind_fmt::runtime.unsupported_construct.1` «lacks a source-attested originating operation», как в run `46984392312`. У `ME-*` на main к нему добавлены сами unsupported guards. Привязка ручная (`typed_binding=MANUAL`). В каждом union-free harness ровно одно чтение `u8` через `ptr::read`, поэтому отказ `std::ptr::read::<u8>` однозначно относится к строке чтения с anchor.
+
+### Корень × pin
+
+«чтение» — `std::ptr::read::<u8>.safety_check.1` «Reading from an uninitialized pointer of type `*const u8`» и `.safety_check.4` «… `u8`», `core/src/ptr/mod.rs:1763:9`. Covers и `assert!` — во всех корнях, где они есть, SATISFIED/SUCCESS.
+
+| Корень | main | pr |
+| --- | --- | --- |
+| `ME-MANY` | FAILED: `copy_many_from_initialized_ok.unsupported_construct.1` «Interaction between raw pointers and unions is not yet supported.», `multi_element_copy.rs:14:19`. Проверки модели copy UNREACHABLE | SUCCESS |
+| `ME-PAST` | FAILED: то же, `multi_element_copy.rs:24:19`. Copy UNREACHABLE | FAILED: чтение |
+| `ME-OVERLAP` | FAILED: `overlapping_copy_ok.unsupported_construct.1` «Checking memory initialization of type `[std::mem::MaybeUninit<u8>; 16]` is not supported…», `:33:19`. Copy UNREACHABLE | SUCCESS |
+| `ME-OVERLAP-UB` | FAILED: то же, `:48:19`. Copy UNREACHABLE | FAILED: чтение |
+| `MANY` | FAILED: чтение | SUCCESS |
+| `MANY-FIRST` | SUCCESS | SUCCESS |
+| `MANY-ARRAY` | SUCCESS | SUCCESS |
+| `MANY-PAST` | FAILED: чтение | FAILED: чтение |
+| `LOWER` | FAILED: только `kani::mem_init::MemoryInitializationState::copy::<8>.panic.3` «attempt to subtract with overflow». Чтения SUCCESS | SUCCESS |
+| `LOWER-UB` | FAILED: только то же `copy::<8>.panic.3`. Чтения SUCCESS | FAILED: чтение |
+| `OVERLAP` | FAILED: чтение | SUCCESS |
+| `OVERLAP-UB` | FAILED: чтение | FAILED: чтение |
+
+Контроль на `pr` в порядке. Четыре `ME-*` совпали с `expected` 5196, все union-free корни дали предсказанные вердикты. Unsupported guards в union-free корнях на обоих pin не сработали (все SUCCESS).
+
+**Место переполнения** (п. 3 задания). Обрезанное `…19:48` — это `library/kani_core/src/mem_init.rs:119:48` в функции `kani::mem_init::MemoryInitializationState::copy::<8>`, так в `regular.json` и `stock-export.json` (`failed_properties[0]`: file `library/kani_core/src/mem_init.rs`, line 119). Строка 119 на main: `self.tracked_offset += to_offset - from_offset;`. Колонка 48 — начало выражения `to_offset - from_offset`, то есть вычитание. Проверка `+=` той же строки (`copy::<8>.panic.4` «attempt to add with overflow», `:119:25`) UNREACHABLE: после ложного assert путь обрезан `assume`. Остальные проверки `copy::<8>` (`panic.1` умножение и `panic.2` сложение, `:114`) — SUCCESS. Класс `panic`, как и ожидалось: модель собрана с `overflow-checks`. На 5196 вычитание стоит в строках 138 и 183 (`tracked_offset - from_offset + to_offset`), отказов нет.
+
+**Место unsupported в `ME-MANY`/`ME-PAST` на main** — отличие от ожидания. Ожидался `MaybeUninit::<[u8; 16]>::as_mut_ptr`. Сработала проверка раньше — в самом harness, на строке `let mut dst = MaybeUninit::<[u8; 16]>::uninit();` (колонка 19 — вызов `uninit()`). Guard `std::mem::MaybeUninit::<[u8; 16]>::as_mut_ptr.unsupported_construct.1` есть, но он SUCCESS: путь до него не доходит.
+
+По исходнику main (вывод, трассой не подтверждён): `dst` — цель delayed UB, потому что через `as_mut_ptr` он связан с назначением `copy_nonoverlapping`. `instrumentation_visitor` ставит `SetRef` на изменяемое место `dst` — приёмник вызова. `build_set` для union без поля вставляет это сообщение (`check_uninit/mod.rs`, ветка `PointeeLayout::Union`). Вывод «регрессия 5196 на main до copy не доходит» от этого не меняется: проверки `MemoryInitializationState::copy::<1>` во всех четырёх `ME-*` на main UNREACHABLE.
+
+### Вердикты по ошибкам
+
+1. **Помечается только первый элемент — REPRODUCED.** Все условия правила выполнены:
+   - на main `MANY` падает на чтении;
+   - `MANY-FIRST` и `MANY-ARRAY` проходят;
+   - `MANY-PAST` падает, то есть проверки чтения на этой памяти живы;
+   - на `pr` `MANY` проходит.
+
+   Отказ зависит именно от `num_elts > 1`. При чтении первого элемента его нет. Нет его и при тех же 16 байтах, скопированных одним элементом `[u8; 16]`.
+2. **Перенос к меньшему смещению — REPRODUCED.** На main `LOWER` падает только на «attempt to subtract with overflow» в `copy::<8>` (`mem_init.rs:119:48`), чтение и `assert!` проходят. На `pr` `LOWER` проходит. Это ложный отказ модели на корректной программе.
+
+   Вдобавок `LOWER-UB` показывает, что на main ошибка скрывает настоящий UB. Неинициализированный `dst[4]` не отмечен: обе проверки чтения SUCCESS, отказ только на переполнении. На `pr` тот же корень даёт отказ чтения. Вердикт FAILED, поэтому UB не пропущен молча. Но отчёт указывает не на чтение, а на модель.
+3. **Перекрытие — ложное срабатывание REPRODUCED.** На main `OVERLAP` падает на чтении `buf[8]`, хотя там теперь инициализированный байт 4: `assert!(value == 7)` и cover проходят. На `pr` `OVERLAP` проходит.
+
+   Ошибки 1 и 2 здесь исключены построением: копируется один элемент `[u8; 12]`, к большему смещению. Значит, отказ вызван ветвью «трекинг остался на месте», которая не обновляет перезаписанный байт.
+
+   `OVERLAP-UB` (FAILED на обоих pin) — по замечанию ревью это контроль живости пути перекрытия. Проверкой пропуска UB он не является. Он показывает, что на обоих Kani UB после перекрывающей копии ловится. Пропуск UB ошибкой 3 этим прогоном не проверялся и не утверждается. Разбор в разделе «Ожидания до прогона» — вывод по исходнику, не результат прогона.
+
+Итого все три ошибки модели copy из 5196 есть на main `02261a064d`. Регрессия `multi-element-copy` из 5196 на main их не показывает: harness упираются в отсутствие поддержки `MaybeUninit` раньше, чем доходят до copy. Воспроизводят ошибки только union-free варианты (`copy_model.rs`).
+
+### Ограничения
+
+- Причины отказов привязаны по месту проверки, имени функции и единственному чтению в harness. Трасс нет (`trace_available` недоступен), binding `INCOMPLETE` из-за известного предела guards. Цепочка «какая ветвь `copy` дала отказ» — вывод из квитанций `TOOL_SOURCES` и дифференциальных контролей, а не из трассы.
+- Отслеживаемый байт выбирается недетерминированно, а все харнессы минимальные. Прогон показывает, что ошибочные пути есть. Сколько программ они затрагивают, прогон не показывает.
+- Один runner (Ubuntu), один nightly, `--default-unwind 16`, `--object-bits 12`. OFF не запускался. Корректность фикстур подтверждена только вердиктами `pr`.
+- Механизм unsupported в `ME-MANY`/`ME-PAST` на main (delayed UB `SetRef` на приёмнике `uninit()`) выведен из исходника, а не из goto-инструкций.
+- Тексты для трекеров не писались.
