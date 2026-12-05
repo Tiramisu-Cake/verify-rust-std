@@ -41,3 +41,21 @@ Testing: [pending fork CI]
 By submitting this pull request, I confirm that my contribution is made under the terms of the Apache 2.0 and MIT licenses.
 
 *Disclosure: this change and description were prepared with the help of AI assistants.*
+
+## Review round 1
+
+| Identity | SHA |
+| --- | --- |
+| Commit | `48bb291524c226ade850f8b39fa34c44ac742396` |
+| Tree | `7e4db37df067c97a70f90e1e68536268d47a1c8e` |
+| Parent | `31edb353c5bbc5b04f7db478a172d360e7f74a50` |
+
+`comparison_expr` now casts Boolean operands only for `Lt`, `Le`, `Gt`, and `Ge`. The PR base pins `nightly-2026-11-23` (`137d1d49458b73b7b85d2c1599d8730886d65e47`). Its MIR validator accepts only `char` and signed or unsigned integers for `Cmp`, and rustc runs that validator on entry to optimized runtime MIR even without `-Zvalidate-mir`. Direct calls to `three_way_compare` lower to the same `BinOp::Cmp` and have the same operand restriction. Kani's MIR transforms do not generate `Cmp`. [Nightly manifest](https://static.rust-lang.org/dist/2026-11-23/channel-rust-nightly.toml) · [MIR operand validation](https://github.com/rust-lang/rust/blob/137d1d49458b73b7b85d2c1599d8730886d65e47/compiler/rustc_mir_transform/src/validate.rs#L1194-L1217) · [Validation at phase change](https://github.com/rust-lang/rust/blob/137d1d49458b73b7b85d2c1599d8730886d65e47/compiler/rustc_mir_transform/src/pass_manager.rs#L393-L413) · [Intrinsic lowering](https://github.com/rust-lang/rust/blob/137d1d49458b73b7b85d2c1599d8730886d65e47/compiler/rustc_mir_transform/src/lower_intrinsics.rs#L117-L153)
+
+The symbolic regression still exercises the same library operations. On this nightly, `bool::cmp` maps the difference of two `i8` casts to `Ordering`, and `cmp::min` and `cmp::max` delegate to the Boolean `Ord` methods, which use bitwise AND and OR. These paths do not require `BinOp::Cmp` on Boolean operands. [Boolean `Ord` implementation](https://github.com/rust-lang/rust/blob/137d1d49458b73b7b85d2c1599d8730886d65e47/library/core/src/cmp.rs#L2357-L2380)
+
+`git diff --check` and `kani-fmt-check.sh` passed on the follow-up commit. Compilation and proof execution are pending coordinator fork CI.
+
+Draft reply to Copilot
+
+> Removed `Cmp` from the Boolean cast guard because the pinned MIR validator accepts only integer and `char` operands for it. The symbolic `bool` tests still exercise `cmp`, `min`, and `max` through the `i8` subtraction and bitwise implementations in `core`.
