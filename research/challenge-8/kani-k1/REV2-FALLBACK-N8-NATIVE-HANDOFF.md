@@ -1,6 +1,6 @@
 # REV2 fallback · первая нативная композиция N8
 
-**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 2. Подготовлен один Ubuntu-пакет из трёх последовательных слотов: Check фактического `insert_tail`, Check фактического `small_sort_fallback` с `stub_verified(insert_tail)` и matched-контроль порчи младшего бита. Следующий этап — независимое ревью Std overlay и control, затем запись в журнале и отдельный GO. [Задание](REV2-FALLBACK-N8-NATIVE-TASK.md) · [Таблица композиции](REV2-PROOF-COMPOSITION-MAP-20261202.md)
+**READY_FOR_REVIEW (Раунд 1)** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 2. Актуальные control и tree — в [Раунде 1](#раунд-1). Подготовлен один Ubuntu-пакет из трёх последовательных слотов: Check фактического `insert_tail`, Check фактического `small_sort_fallback` с `stub_verified(insert_tail)` и matched-контроль порчи младшего бита. Следующий этап — независимое ревью Std overlay и control, затем запись в журнале и отдельный GO. [Задание](REV2-FALLBACK-N8-NATIVE-TASK.md) · [Таблица композиции](REV2-PROOF-COMPOSITION-MAP-20261202.md)
 
 ## Коммиты и замороженные входы
 
@@ -95,6 +95,30 @@ Bundle рекламирует только overlay как `HEAD` с предпо
 4. **Ребро вызова `:724 → :761` не имеет нативного свойства** и остаётся `UNKNOWN` до ручной сверки GOTO. Остальные роли привязаны.
 5. **Self-test в pins** добавляет несколько минут к setup. Шаг ограничен 12 мин, бюджет setup 70 мин.
 
+## Раунд 1
+
+**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE`. Ревью Round 0 — GO_WITH_NITS. Run `47527881493` (trigger `c8a5797c31` = tree `362d291ce4` над `467af9cb8d`) остановился в шаге `Validate control and frozen request` на шкале `native` до Kani: `self-test groups: discovered modules outside both groups: ['unittest.loader']`, exit 2. Лог job прочитан только grep: других строк ошибки в шаге нет.
+
+**Причина — моя правка Round 0.** В `test_fallback_request.py` декоратор `@unittest.skipUnless(STD_SOURCE.is_dir(), …)` вычисляется при импорте модуля, `STD_SOURCE` — `/root/verify-rust-std-rev2-fallback-n8-native-w11`. На раннере тесты идут от пользователя `runner`, а `/root` имеет права `drwx------`. В Python 3.12 `Path.is_dir()` возвращает `False` только для `ENOENT/ENOTDIR/EBADF/ELOOP`, а `EACCES` пробрасывает как `PermissionError`. Импорт `test_fallback_request` падал, вместе с ним падал и `test_fallback_run`, который его импортирует. Discovery подставлял два `unittest.loader._FailedTest`. Локально я работал от root, поэтому не воспроизводилось. Версия Python совпадает (3.12.3), пакеты и состав checkout ни при чём: tree `362d291ce4` по файлам равен локальному каталогу. Воспроизведено от `nobody` на чистом `git archive 362d291ce4`, получены `PermissionError: [Errno 13] … '/root/verify-rust-std-rev2-fallback-n8-native-w11'` и те же два `_FailedTest`.
+
+| Объект | Commit | Tree | Единственный parent |
+| --- | --- | --- | --- |
+| Control Round 1 | `f6fc48407a143d41a1b7d51089c9a9d8649b16ef` | `a099350ce8ea1c0ddba59ef61f332586b17d6113` | `9a2bbacc2aa0c532b3a05425ef77245f8d8ed7bb` |
+| Будущий trigger | Формируется после GO | `a099350ce8ea1c0ddba59ef61f332586b17d6113` | `467af9cb8dba0e3be78a8d7d07672a1943c4806b` |
+
+Std overlay `c66fd4f3cb`, request и bundle не менялись, их SHA-256, roster и bindings прежние. Дифф: `git -C /root/kani-rev2-fallback-n8-native-control-w11 diff 9a2bbacc2a f6fc48407a` — 5 файлов, +134/−8.
+
+- **Исправление.** `STD_SOURCE_AVAILABLE = os.path.isdir(STD_SOURCE)`: `os.path.isdir` на любой `OSError` возвращает `False`. Оба Std-теста пропускаются с причиной «local std worktree with the pinned overlay is absent». Регрессионный тест подменяет `os.stat` на `PermissionError` и фиксирует разницу между `os.path.isdir` и `Path.is_dir`.
+- **Диагностика `selftest_groups`.** До проверки групп `discover()` ищет `_FailedTest` и отказывает строкой `test modules failed to import: <модуль>: <последняя строка ошибки импорта>`. Например: `test_supervisor: PermissionError: [Errno 13] Permission denied: '/root/x'`. Каждый отказ `run`/`union` пишется в `DIR/scale-S-group-G.diagnostic` или `scale-S-union.diagnostic`, до 2048 байт. Упавшие тесты группы перечисляются по ID, не больше восьми.
+- **Нит 4.** Новая команда `selftest_groups.py record-failure SCALE DIR CODE` пишет `$REV2_FALLBACK_STATE/error.json` со стадией `selftest` и сообщением `SELFTEST_FAILED at monotonic scale S, exit N: <диагностики шкалы>`. Код `124` записывается как `timeout`. Уже существующий `error.json` более ранней стадии не перезаписывается. В pins-шаге каждый `run` и `union` идёт через `|| selftest_failed "$scale" "$?"`: функция вызывает `record-failure` и завершает шаг с кодом 1. Finish берёт это сообщение причиной для всех `NOT_STARTED` receipts, а `request_error` остаётся `null`, потому что request валиден.
+
+### Проверка Round 1
+
+- Локально от root: 178 тестов прошли. PyYAML и `bash -n` прошли для всех `run`-шагов, `py_compile` и `git diff --check` прошли.
+- Pins-шаг повторён дословно (блок `run` из workflow под `bash -e`) от `nobody`. Checkout — свежий клон, принадлежащий `nobody`. Trigger — синтетический `commit-tree a099350ce8 -p 467af9cb8d`. Gate принял tree из переменной окружения. Выход: `trigger_admitted=true`, `std=791b83df97…`, `tool=87c87010ed…`. На шкалах `native/1/5/60` группы дали 107 + 71 = 178 = discovery, оба Std-теста пропущены, шаг занял 248 с.
+- Путь отказа проверен тем же прогоном до передачи владения: от `nobody` над checkout root git отверг локальный fetch (`dubious ownership`). Шаг завершился кодом 1 и напечатал `SELFTEST_FAILED at monotonic scale native, exit 1: group-2: group 2 failed tests: [...]` с ID шести тестов. Это артефакт имитации, а не раннера: на GitHub checkout и тесты принадлежат одному пользователю `runner`. Отдельный тест покрывает finish с `error.json` стадии `selftest`.
+- Cargo, rustc, Kani, CBMC, push и Actions variables не запускались и не менялись. Нужна новая переменная tree, см. ниже.
+
 ## Следующий шаг
 
-Независимое ревью двух диффов выше. После GO координатор записывает строку в журнал, ставит `CH8_REV2_FALLBACK_N8_NATIVE_TRIGGER_TREE=362d291ce4619cc91a63a92cba82e3cb06fda12c`, создаёт trigger `git commit-tree 362d291ce4619cc91a63a92cba82e3cb06fda12c -p 467af9cb8dba0e3be78a8d7d07672a1943c4806b` и пушит его в `uninit-ci/ch8-q-pilot-v1` форка `Tiramisu-Cake/kani`. Bundle уже содержит объекты overlay, отдельный push Std не нужен.
+Ревью Round 1 (`9a2bbacc2a..f6fc48407a`). После GO координатор ставит `CH8_REV2_FALLBACK_N8_NATIVE_TRIGGER_TREE=a099350ce8ea1c0ddba59ef61f332586b17d6113`, создаёт trigger `git commit-tree a099350ce8ea1c0ddba59ef61f332586b17d6113 -p 467af9cb8dba0e3be78a8d7d07672a1943c4806b` и пушит его в `uninit-ci/ch8-q-pilot-v1` форка `Tiramisu-Cake/kani`. Прежнее значение `362d291ce4` после этого отклоняется gate. Bundle уже содержит объекты overlay, отдельный push Std не нужен.
