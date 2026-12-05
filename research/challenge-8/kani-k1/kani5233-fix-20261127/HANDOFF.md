@@ -86,8 +86,8 @@ By submitting this pull request, I confirm that my contribution is made under th
 
 | Identity | SHA |
 | --- | --- |
-| Commit | `4a671997e0b30da40a1e6c1925f27d9fa842728c` |
-| Tree | `79aa1c8ef6dfeff6af1e87913c3eded6378e54f8` |
+| Commit | `7669852f4d381ff5447f1bb26b8e564bb3ce5935` |
+| Tree | `10810bbf59e451bd730d990c8405f8eea9471e81` |
 | Parent | `3920b8659de4a1e54a3542636b1ebddbbba40951` |
 
 `array_element_cast.rs` now includes `struct_prefix_to_nonzero` beside the array rejection harnesses. It casts `*mut S` to `*mut NonZeroU8`, where `#[repr(C)] struct S` has a `NonZeroU8` followed by a `bool`. The first field matches the target's validity requirements at offset zero. The additional `bool` requirement makes the full validity lists unequal, and `is_array_element` returns false for `S`. The `PtrToPtr` branch therefore inserts `UnsupportedCheck` for `mutable cast` with source type `*mut S`. The harness passes the result to `black_box` without dereferencing it. The expected output records that diagnostic and updates the totals to three verified harnesses and four failures.
