@@ -1,6 +1,6 @@
 # pr752 · кандидат N8: lenform в опубликованном контракте
 
-**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 2. Готовы чистый Std-кандидат поверх головы pr752 и один целевой Ubuntu-job из тринадцати слотов. Кандидат — один коммит на `791b83df97`. В опубликованный `modifies` у `insert_tail` перенесена lenform-длина. Функциональные N8-клаузы, семь листов и lean Original стали штатными под `cfg(kani)`. Lean-контроль стоит под `kani_smallsort_controls`. Cfg `kani_smallsort_fallback_n8` и `kani_smallsort_insert_tail_lenform` из кода и `Cargo.toml` убраны. Профиль и argv прежние. Новое в control — проверка «N8-модель достигнута / не достигнута» по месту свойств и исправленная телеметрия драйвера. [Задание](PR752-N8-CANDIDATE-TASK.md) · [План](PLAN-16-12-AFTER-N8.md) · [Разбор lean, разделы 1 и 4](REV2-FALLBACK-N8-LEAN-HANDOFF.md#разбор-47556717540)
+**READY_FOR_REVIEW (раунд 1)** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 2. Готовы чистый Std-кандидат поверх головы pr752 и один целевой Ubuntu-job из тринадцати слотов. Кандидат — один коммит на `791b83df97`. В опубликованный `modifies` у `insert_tail` перенесена lenform-длина. Функциональные N8-клаузы, семь листов и lean Original стали штатными под `cfg(kani)`. Lean-контроль стоит под `kani_smallsort_controls`. Cfg `kani_smallsort_fallback_n8` и `kani_smallsort_insert_tail_lenform` из кода и `Cargo.toml` убраны. Профиль и argv прежние. Новое в control — проверка «N8-модель достигнута / не достигнута» по месту свойств и исправленная телеметрия драйвера. [Задание](PR752-N8-CANDIDATE-TASK.md) · [План](PLAN-16-12-AFTER-N8.md) · [Разбор lean, разделы 1 и 4](REV2-FALLBACK-N8-LEAN-HANDOFF.md#разбор-47556717540)
 
 ## Коммиты и деревья
 
@@ -266,3 +266,53 @@ git -C /root/kani-pr752-n8-candidate-control-w11 diff 467af9cb8d b11123e81f
 3. пушит его в `uninit-ci/ch8-q-pilot-v1` форка `Tiramisu-Cake/kani`.
 
 Workflow этого tree читает только новую переменную. Bundle несёт коммит кандидата, отдельный push Std для job не нужен. Push кандидата в ветку pr752 и полная матрица на обеих ОС (workflow `375854656`) — после целевого job, решение координатора. Матрица `kani.yml` берёт из ветки уже коммит кандидата. Для неё: 7 листов попадут в p4, где все contract-harness, а это самая долгая партиция Ubuntu (80 мин в `46937696754`), — ≈+2–3 мин VT. Lean Original попадёт в p2, ≈+0,5 мин.
+
+## Раунд 1
+
+Ревью кандидата — GO_WITH_NITS, три замечания к комментариям Std. Правки только в комментариях. Std-коммит amend, parent прежний `791b83df97`. Control — новый коммит поверх `78a8cfac66`. **Актуальны SHA этого раздела**, таблицы выше относятся к раунду 0.
+
+| Объект | Commit | Tree | Parent |
+| --- | --- | --- | --- |
+| **Std кандидат** | `af13332fbdaa80ebfea65b5d9cb1ed8f5975a34d` | `3ea0f5ca09eeb635806c53bf9aa68674b23d5e54` | `791b83df97` |
+| **Control** | `3eec5526475506954cbf405eccdc8557c07e34da` | `7d3279158d47d726f58080940b52b7f4a1747198` | `78a8cfac66` |
+| Будущий trigger | Формируется после GO | `7d3279158d47d726f58080940b52b7f4a1747198` | `467af9cb8d` |
+
+| Вход | SHA-256 |
+| --- | --- |
+| `ch8-cal1/FALLBACK-REQUEST.json` | `031c558bcb601a8d9376e56436464a7aa9dde545cc11f33499a1b2f372cea350` |
+| `ch8-cal1/fallback-overlay.bundle` | `7d9536176bc2fb25492b579ea8d75170e6b42e05b0d79f68b6ff3869972b0dd0` |
+| Roster, канонический JSON `roster` | `b243ec3c81b70eae7ac9e50e6d93c098492728ee0bccc245311e62993b2d6e0e` |
+| Bindings: `id`, `check`, `replace`, `anchors`, `call_site`, `n8_model` | `d44673edee57a7874e78cc5e969dd473b6cb420b02b93aefe95d3ccd073039ee` |
+| `leaf_gate`, канонический JSON | `b913921454a9c21cf1185f4c6f07c99cbbcf8711a1bf745c4d9a2c899c8f857a` |
+| Identity контракта `insert_tail` (без изменений) | `5b18d14c40724fadb090f91d9bba78cd50ce3efb83eba62c8a017e622e635446` |
+
+```bash
+git -C /root/verify-rust-std-pr752-n8-candidate-w11 diff 2cb2d20c06 af13332fbd
+git -C /root/kani-pr752-n8-candidate-control-w11 diff 78a8cfac66 3eec552647
+```
+
+**Std** (`2cb2d20c06..af13332fbd`: 3 файла, +13/−15, только комментарии):
+1. **Когда N8-клаузы активны.** Новый текст в трёх местах: `smallsort.rs:687–689`, модульный doc `fallback_n8.rs:7–10` и абзац в `verify.rs`. Клаузы активны только для `u64` с компаратором ровно `LtU64::CMP` и ненулевым `N8_BEGIN`, иначе `true`. Check-гарнессы стартуют с произвольными статиками, поэтому каждый гарнесс на этом домене обязан выставить `N8_BEGIN` через `arm`. Doc у `active` тоже говорит «non-null `N8_BEGIN`» вместо «registered session». Формулировки «unless a `fallback_n8` harness registered `begin`» и «unregistered session» убраны.
+2. **Комментарий у `n8_fallback_original`.** Часть про reachability-проверки сокращена до одного предложения: «The post uses no index or arithmetic, so it adds no reachability check.» Три строки стали одной.
+3. **`verify.rs`.** «at positions 1 through 7 after the second of ten elements, one Check per position» заменено на «at tail offsets 1 to 7 from `&v[1]` in ten elements, one Check per offset».
+
+`#[allow(unused_imports)]` оставлен как есть. rustfmt `nightly-2026-11-19` на трёх файлах и `git diff --check 791b83df97 af13332fbd` чистые, строк длиннее 100 символов нет.
+
+**Сдвиги строк.**
+- `smallsort.rs`: комментарий сохранил три строки, поэтому координаты контракта (`:668–703`, заголовок `:704`), call site `:767` и вся таблица перепривязки для #733 (`:321`, `:493–494`, `:825–833`, `:957`) прежние. Сверено по тексту `af13332fbd`.
+- `fallback_n8.rs`: строки до `:305` на месте, поэтому якоря листов и фрейма не меняются. Начиная с комментария Original всё уходит на −2:
+  - Original: `activation` `:322`, `regions` `:323`, `post` `:327–334`;
+  - контроль: `input_premise` `:355`, `activation` `:360`, `before_corruption` `:364–371`, `corruption_keeps_frame` `:389–395`, `expected_failure` `:397`.
+
+  В разделах «Control» и «Узкие места» выше читать эти номера.
+
+**Control** (`78a8cfac66..3eec552647`: 4 файла, +79/−78).
+- Новые пины кандидата и bundle, перенесённые якоря Original и контроля.
+- Замороженные тексты `N8_CLAUSES` и `VERIFY_INSERTS` с новыми комментариями. Число вхождений `fallback_n8` в `smallsort.rs` теперь 4 (было 5).
+- Счёт `N8_BEGIN` и `arm(` в `check_n8_model` идёт по коду без комментариев: новые комментарии сами называют `N8_BEGIN`.
+- Регенерированный `FALLBACK-REQUEST.json`.
+- Логика слотов, приёмки, телеметрии и workflow не менялась.
+
+**Проверки.** `python3 -B -m unittest discover -s ch8-cal1` от root — 194 теста прошли (≈119 с), в том числе 25 мутаций и чужой parent на реальном `af13332fbd`. `py_compile` и `git diff --check` чистые. Pins-шаг от `nobody` на tree `7d3279158d` (синтетический trigger `f235adbb70`, только локально) прошёл: `trigger_admitted=true`, `approved_tree=7d3279158d`, parent `467af9cb8d`, на всех четырёх шкалах 110 + 84 = 194 = discovery, три Std-теста пропущены (worktree недоступен `nobody`), 446 с, exit 0.
+
+**Следующий шаг** — как выше, но с новым tree: `CH8_PR752_N8_CANDIDATE_TRIGGER_TREE=7d3279158d47d726f58080940b52b7f4a1747198`, trigger `git commit-tree 7d3279158d47d726f58080940b52b7f4a1747198 -p 467af9cb8dba0e3be78a8d7d07672a1943c4806b`, push в `uninit-ci/ch8-q-pilot-v1`. Ожидания, расписание и argv прежние, меняются только номера строк якорей Original и контроля.
