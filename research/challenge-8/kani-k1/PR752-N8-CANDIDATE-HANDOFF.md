@@ -1,6 +1,6 @@
 # pr752 · кандидат N8: lenform в опубликованном контракте
 
-**READY_FOR_REVIEW (раунд 1)** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 2. Готовы чистый Std-кандидат поверх головы pr752 и один целевой Ubuntu-job из тринадцати слотов. Кандидат — один коммит на `791b83df97`. В опубликованный `modifies` у `insert_tail` перенесена lenform-длина. Функциональные N8-клаузы, семь листов и lean Original стали штатными под `cfg(kani)`. Lean-контроль стоит под `kani_smallsort_controls`. Cfg `kani_smallsort_fallback_n8` и `kani_smallsort_insert_tail_lenform` из кода и `Cargo.toml` убраны. Профиль и argv прежние. Новое в control — проверка «N8-модель достигнута / не достигнута» по месту свойств и исправленная телеметрия драйвера. [Задание](PR752-N8-CANDIDATE-TASK.md) · [План](PLAN-16-12-AFTER-N8.md) · [Разбор lean, разделы 1 и 4](REV2-FALLBACK-N8-LEAN-HANDOFF.md#разбор-47556717540)
+**READY_FOR_REVIEW (раунд 2)** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger Item 2. Готовы чистый Std-кандидат поверх головы pr752 и один целевой Ubuntu-job из тринадцати слотов. Кандидат — один коммит на `791b83df97`. В опубликованный `modifies` у `insert_tail` перенесена lenform-длина. Функциональные N8-клаузы, семь листов и lean Original стали штатными под `cfg(kani)`. Lean-контроль стоит под `kani_smallsort_controls`. Cfg `kani_smallsort_fallback_n8` и `kani_smallsort_insert_tail_lenform` из кода и `Cargo.toml` убраны. Профиль и argv прежние. Новое в control — проверка «N8-модель достигнута / не достигнута» по месту свойств и исправленная телеметрия драйвера. [Задание](PR752-N8-CANDIDATE-TASK.md) · [План](PLAN-16-12-AFTER-N8.md) · [Разбор lean, разделы 1 и 4](REV2-FALLBACK-N8-LEAN-HANDOFF.md#разбор-47556717540)
 
 ## Коммиты и деревья
 
@@ -316,3 +316,50 @@ git -C /root/kani-pr752-n8-candidate-control-w11 diff 78a8cfac66 3eec552647
 **Проверки.** `python3 -B -m unittest discover -s ch8-cal1` от root — 194 теста прошли (≈119 с), в том числе 25 мутаций и чужой parent на реальном `af13332fbd`. `py_compile` и `git diff --check` чистые. Pins-шаг от `nobody` на tree `7d3279158d` (синтетический trigger `f235adbb70`, только локально) прошёл: `trigger_admitted=true`, `approved_tree=7d3279158d`, parent `467af9cb8d`, на всех четырёх шкалах 110 + 84 = 194 = discovery, три Std-теста пропущены (worktree недоступен `nobody`), 446 с, exit 0.
 
 **Следующий шаг** — как выше, но с новым tree: `CH8_PR752_N8_CANDIDATE_TRIGGER_TREE=7d3279158d47d726f58080940b52b7f4a1747198`, trigger `git commit-tree 7d3279158d47d726f58080940b52b7f4a1747198 -p 467af9cb8dba0e3be78a8d7d07672a1943c4806b`, push в `uninit-ci/ch8-q-pilot-v1`. Ожидания, расписание и argv прежние, меняются только номера строк якорей Original и контроля.
+
+## Раунд 2
+
+Ревью раунда 1 — GO_WITH_NITS: неточный однострочный комментарий у `n8_fallback_original` и поштучная проверка `arm` в control. Std-коммит снова amend, parent прежний `791b83df97`. Control — новый коммит поверх `3eec552647`. **Актуальны SHA этого раздела.**
+
+| Объект | Commit | Tree | Parent |
+| --- | --- | --- | --- |
+| **Std кандидат** | `ba127f03ae0e850257ffa8f280a82c53b784b289` | `d86ab26b91860be1619448d8189dd031469f7d06` | `791b83df97` |
+| **Control** | `aa26d1f5a9ae50cdf04662912fa87c853a3fb446` | `aa19de62517ec948dd83b7b49514b19f75890c91` | `3eec552647` |
+| Будущий trigger | Формируется после GO | `aa19de62517ec948dd83b7b49514b19f75890c91` | `467af9cb8d` |
+
+| Вход | SHA-256 |
+| --- | --- |
+| `ch8-cal1/FALLBACK-REQUEST.json` | `ea170595d88937dc380236a76204c257a2d1fcba48354a971f5e326afced52bb` |
+| `ch8-cal1/fallback-overlay.bundle` | `bfd32158e4bc273d93dd33a62508f924cd431bda35e88644f1f64b2e342f75e4` |
+| Roster, канонический JSON `roster` | `609979361c3664b7b273e56fc9818bb9f7c3bf6d77a39dd34f3d95f1e8bdc9a1` |
+| Bindings: `id`, `check`, `replace`, `anchors`, `call_site`, `n8_model` (без изменений с раунда 1) | `d44673edee57a7874e78cc5e969dd473b6cb420b02b93aefe95d3ccd073039ee` |
+| `leaf_gate`, канонический JSON | `46feddd93f05497ea4758ecfa6b50cb82a70895924947e278e727499968adf45` |
+| Identity контракта `insert_tail` (без изменений) | `5b18d14c40724fadb090f91d9bba78cd50ce3efb83eba62c8a017e622e635446` |
+
+```bash
+git -C /root/verify-rust-std-pr752-n8-candidate-w11 diff af13332fbd ba127f03ae
+git -C /root/kani-pr752-n8-candidate-control-w11 diff 3eec552647 aa26d1f5a9
+```
+
+**Std** (`af13332fbd..ba127f03ae`: 1 файл, +2/−2, только комментарий). Предложенная фраза вместе с «and one cover its return.» в одну строку не помещается в 100 символов. Поэтому переверстаны две последние строки комментария, число строк прежнее (`fallback_n8.rs:302–306`):
+
+```text
+// states the fallback post (order, multiplicity, frame) and one cover its return. It reads pointers
+// at constant offsets without indexing; apart from its assertion and cover, no reachability check.
+```
+
+Перечень поста сокращён до «order, multiplicity, frame»; полностью он записан в самой метке и в модульном doc. Слово «арифметика» убрано: `words.add(LAST)` — арифметика указателей. Сказано точно: кроме assert и cover поста, reachability-проверок нет. rustfmt `nightly-2026-11-19`, `git diff --check 791b83df97 ba127f03ae` чистые, строк длиннее 100 символов нет. **Строки не сдвинулись**: все якоря, контракт, call site `:767` и таблица перепривязки — как в раунде 1.
+
+**Control** (`3eec552647..aa26d1f5a9`: 4 файла).
+- Новые пины кандидата, bundle и request.
+- В `check_n8_model` после общих счётчиков (3 вызова `arm(begin)`, 4 вхождения `arm(`) добавлена поштучная проверка: в `n8_leaf`, `n8_fallback_original` и `n8_fallback_corrupt_low_bit` — ровно один `arm(begin);` в коде без комментариев. Иначе ошибка `<root> must call arm(begin) exactly once`.
+- Четыре новые мутации на реальном коммите:
+  - Original без `arm` и контроль без `arm` — ловит общий счётчик;
+  - `arm` перенесён из Original во второй вызов в `n8_leaf`, общий счёт остаётся 3 — ловит поштучная проверка на `n8_leaf`;
+  - `arm` перенесён из контроля во второй вызов в Original — ловит поштучная проверка на `n8_fallback_original`.
+
+  Итого 29 мутаций кандидата и чужой parent.
+
+**Проверки.** `python3 -B -m unittest discover -s ch8-cal1` от root — 194 теста прошли (≈116 с); число тестов прежнее, мутации — subtests. `py_compile` и `git diff --check` чистые. Pins-шаг от `nobody` на tree `aa19de6251` (синтетический trigger `afb787c106`, только локально) прошёл: `trigger_admitted=true`, `approved_tree=aa19de6251`, parent `467af9cb8d`, на всех четырёх шкалах 110 + 84 = 194 = discovery, три Std-теста пропущены (worktree недоступен `nobody`), 444 с, exit 0.
+
+**Следующий шаг** — с новым tree: `CH8_PR752_N8_CANDIDATE_TRIGGER_TREE=aa19de62517ec948dd83b7b49514b19f75890c91`, trigger `git commit-tree aa19de62517ec948dd83b7b49514b19f75890c91 -p 467af9cb8dba0e3be78a8d7d07672a1943c4806b`, push в `uninit-ci/ch8-q-pilot-v1`. Ожидания, расписание, argv и якоря — как в раунде 1.
