@@ -10,8 +10,9 @@
 #    controls, the pr752 controls) and the rows of the census of 791b83df97 for every other
 #    harness, each with std_source and row_origin; anchors compared: <out>/final/.
 #    <previous summary dir> is the summary/ of final-with-a.sh 46949698771 on the census branch
-#    of 2026-12-02 (813e810a6f); carry checks its ub-census.csv against the SHA-256 in
-#    configs.json.
+#    of 2026-12-02 (813e810a6f); carry checks its three files against the SHA-256 in
+#    configs.json. Anchors are compared by outcome and the full multiset of failed checks, read
+#    from the export.json of both runs: its parent dir (in/, reuse/) and <out dir>/in.
 # 4. `baseline_a.py report` on the final summary.
 #
 # Exit status: 3 if an anchor differs (stop and report), else the first non-zero of aggregate
@@ -42,7 +43,8 @@ python3 -I "$here/baseline_a.py" report --summary-dir "$out/run" --baseline "$ba
   --configs V2b,V1,V0,U,U2 --focus V2b --label "$label"
 carry=0
 python3 -I "$here/census.py" carry --new "$out/run" --old "$previous" \
-  --request "$here/RUN-REQUEST.json" --baseline-a "$baseline" --out "$out/final" || carry=$?
+  --request "$here/RUN-REQUEST.json" --baseline-a "$baseline" \
+  --old-artifacts "$(dirname "$previous")" --new-artifacts "$out" --out "$out/final" || carry=$?
 python3 -I "$here/baseline_a.py" report --summary-dir "$out/final" --baseline "$baseline" \
   --configs V2b,V1,V0,U,U2 --focus V2b --label "$label; carried rows were measured on 791b83df97"
 echo "final-n8: aggregate exit $rc, carry exit $carry; summary in $out/final/SUMMARY.md"

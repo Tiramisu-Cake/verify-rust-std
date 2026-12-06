@@ -2327,6 +2327,11 @@ class CarryTests(unittest.TestCase):
         self.listed = set(sub["affected"] + sub["anchors"])
         self.old_dir, self.new_dir = os.path.join(self.tmp, "old"), os.path.join(self.tmp, "new")
         self.old_kani = {"U": "pin", "V0": "pin", "V1": "v1", "V2": "v2", "U2": "u2"}
+        self.old_art, self.new_art = os.path.join(self.tmp, "oldart"), os.path.join(self.tmp,
+                                                                                    "newart")
+        # Full failed_properties of an anchor export, (side, config, harness) -> props; by
+        # default one check made from the row's first failed check, none for a VERIFIED row.
+        self.props = {}
         self.write_old()
         self.write_new()
         self.old_here = census.HERE
@@ -2353,6 +2358,35 @@ class CarryTests(unittest.TestCase):
         row.update(over)
         return row
 
+    def write_exports(self, side, rows):
+        """export.json of the anchor rows as final-with-a.sh / final-n8.sh lay them out; the
+        row's n_failed follows the export."""
+        root = (os.path.join(self.old_art, "reuse", "46909974898", "artifacts") if side == "old"
+                else os.path.join(self.new_art, "in"))
+        shutil.rmtree(root, ignore_errors=True)
+        if side == "new":
+            os.makedirs(self.new_art, exist_ok=True)
+            census.write_json(os.path.join(self.new_art, "this-run.json"), {"id": 99})
+        by_inv = {}
+        for r in rows:
+            if r["partition"] == "0" or r["config"] not in ("U", "V0", "V1", "U2") or \
+                    r["harness"] not in self.anchors:
+                continue
+            props = self.props.get((side, r["config"], r["harness"]))
+            if props is None:
+                props = []
+                if r.get("failed_id"):
+                    path, _, line = r["failed_location"].rpartition(":")
+                    props = [prop(r["failed_id"], r["failed_class"], r["failed_description"],
+                                  file=path, line=line)]
+            r["n_failed"] = str(len(props))
+            by_inv.setdefault(r["invocation"], []).append(
+                {"name": r["harness"], "failed_properties": props})
+        for inv, entries in by_inv.items():
+            os.makedirs(os.path.join(root, f"ub-census-{inv}", inv), exist_ok=True)
+            census.write_json(os.path.join(root, f"ub-census-{inv}", inv, "export.json"),
+                              {"harnesses": entries})
+
     def write_old(self, mutate=None):
         os.makedirs(self.old_dir, exist_ok=True)
         rows = [self.old_row(c, n) for c in self.old_kani for n in self.prev_names]
@@ -2372,6 +2406,7 @@ class CarryTests(unittest.TestCase):
                                                                "06b6ca09e8"))
         if mutate:
             mutate(rows)
+        self.write_exports("old", rows)
         fields = list(rows[0])
         with open(os.path.join(self.old_dir, "ub-census.csv"), "w", newline="") as handle:
             w = csv.DictWriter(handle, fieldnames=fields)
@@ -2417,6 +2452,7 @@ class CarryTests(unittest.TestCase):
                                  source="run 99"))
         if mutate:
             mutate(rows)
+        self.write_exports("new", rows)
         fields = list(dict.fromkeys(list(rows[0]) + ["role", "std_partition"]))
         with open(os.path.join(self.new_dir, "ub-census.csv"), "w", newline="") as handle:
             w = csv.DictWriter(handle, fieldnames=fields)
@@ -2431,7 +2467,8 @@ class CarryTests(unittest.TestCase):
     def carry(self):
         out = os.path.join(self.tmp, f"out{time.monotonic_ns()}")
         rc = census.main(["carry", "--new", self.new_dir, "--old", self.old_dir, "--request",
-                          self.request_path, "--out", out])
+                          self.request_path, "--old-artifacts", self.old_art,
+                          "--new-artifacts", self.new_art, "--out", out])
         meta = census.load_json(os.path.join(out, "carry.json"))
         rows = list(csv.DictReader(open(os.path.join(out, "ub-census.csv"))))
         return rc, meta, rows, open(os.path.join(out, "SUMMARY.md")).read()
@@ -2470,6 +2507,45 @@ class CarryTests(unittest.TestCase):
         self.assertIn("| U | pin | 16 | 239 | 255 |", md)
         self.assertIn("## Carry checks\n\nOK:", md)
 
+    def test_anchor_sets(self):
+        """The anchor criterion is the outcome and the whole multiset of failed checks, not the
+        first one: a permuted export matches, an extra or a missing check stops."""
+        a0 = self.anchors[0]
+        ss = "/w/head/library/core/src/slice/sort/shared/smallsort.rs"
+        first = prop("mem::transmute_neo::<x>.safety_check.1", "safety_check", "UB",
+                     file=ss, line="782")
+        second = prop("ptr::read::<usize>.safety_check.1", "safety_check", "UB2",
+                      file="/w/head/library/core/src/ptr/mod.rs", line="1801")
+        moved = dict(first, line="825")
+        self.props[("old", "U2", a0)] = [first, second]
+        self.write_old()
+        for new_props, rc_want, verdict in (([second, moved], 0, "MATCH"),
+                                            ([moved, second], 0, "MATCH"),
+                                            ([moved, second, second], 3, "MISMATCH"),
+                                            ([moved], 3, "MISMATCH"),
+                                            ([dict(moved, description="UB3"), second], 3,
+                                             "MISMATCH")):
+            self.props[("new", "U2", a0)] = new_props
+            self.write_new()
+            rc, meta, rows, md = self.carry()
+            got = [a for a in meta["anchors"] if (a["config"], a["harness"]) == ("U2", a0)][0]
+            self.assertEqual((rc, got["verdict"]), (rc_want, verdict), new_props)
+            self.assertEqual({a["verdict"] for a in meta["anchors"] if a is not got}, {"MATCH"})
+            self.assertTrue(all(len(v) == 64 for v in got["export_sha256"].values()))
+        self.assertIn("first failed check is shown, not compared", md)
+        # The export must agree with the pinned row: a first failed check outside it is not
+        # compared at all (NO_SET), which also stops.
+        self.props[("new", "U2", a0)] = [second]
+        self.write_new(lambda rows: [r.update(n_failed="1") for r in rows])
+        rc, meta, _, _ = self.carry()
+        got = [a for a in meta["anchors"] if (a["config"], a["harness"]) == ("U2", a0)][0]
+        self.assertEqual((rc, got["verdict"]), (3, "NO_SET"))
+        self.assertTrue(any("not in it" in d for d in got["diff"]), got["diff"])
+        # Without the artifact dirs no anchor is compared.
+        out = os.path.join(self.tmp, "noart")
+        self.assertEqual(census.main(["carry", "--new", self.new_dir, "--old", self.old_dir,
+                                      "--request", self.request_path, "--out", out]), 3)
+
     def test_anchor_mismatch_stops(self):
         a = self.anchors[1]
 
@@ -2484,7 +2560,9 @@ class CarryTests(unittest.TestCase):
         self.assertFalse(meta["anchors_ok"])
         (bad,) = [x for x in meta["anchors"] if x["verdict"] != "MATCH"]
         self.assertEqual((bad["config"], bad["harness"], bad["verdict"]), ("U", a, "MISMATCH"))
-        self.assertTrue(any("bucket: 'VERIFIED' -> 'UNSUPPORTED'" in d for d in bad["diff"]))
+        self.assertTrue(any("outcome: 'VERIFIED' -> 'UNSUPPORTED'" in d for d in bad["diff"]))
+        self.assertTrue(any(d.startswith("extra on this head: ['y.unsupported_construct.1'")
+                            for d in bad["diff"]), bad["diff"])
 
         def moved(rows):
             for r in rows:

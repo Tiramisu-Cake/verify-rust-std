@@ -2238,7 +2238,7 @@ PREVIOUS_SUMMARY_FILES = (("ub-census.csv", "summary_csv_sha256"),
 CARRY_FIELDS = ["std_source", "row_origin", "carried_from", "n8_prev_config",
                 "n8_prev_outcome", "n8_prev_failed_id", "n8_prev_failed_location",
                 "n8_prev_verification_time_s", "n8_prev_kani_commit", "anchor_verdict"]
-ANCHOR_KEYS = ("bucket", "failed_id", "failed_class", "failed_description", "location")
+ANCHOR_NO_RESULT = ("NOT_RUN", "TIMEOUT", "OOM_CAP", "OOM_GUARD", "OOM_OTHER", "CRASH")
 
 
 def relative_location(loc):
@@ -2276,18 +2276,81 @@ def map_location(loc, line_map):
     return f"{path}:{number + offset}"
 
 
-def anchor_key(row, line_map=None):
-    loc = map_location(row.get("failed_location", ""), line_map) if line_map is not None else \
-        relative_location(row.get("failed_location", ""))
-    return {"bucket": summary_bucket(row), "failed_id": row.get("failed_id", ""),
-            "failed_class": row.get("failed_class", ""),
-            "failed_description": row.get("failed_description", ""), "location": loc}
+def artifact_root(root, label):
+    """Artifacts of one source run under a final-n8.sh / final-with-a.sh output dir:
+    reuse/<id>/artifacts for a reused run, in/ for the run named by this-run.json."""
+    run_id = label.split()[-1] if label.startswith("run ") else ""
+    reused = os.path.join(root, "reuse", run_id, "artifacts")
+    if run_id and os.path.isdir(reused):
+        return reused
+    this = os.path.join(root, "this-run.json")
+    if run_id and os.path.exists(this) and str(load_json(this).get("id")) == run_id:
+        return os.path.join(root, "in")
+    return None
+
+
+def exported_failed(root, row, line_map=None):
+    """The full multiset of failed checks of a census row from its invocation's export.json, as
+    sorted [id, class, description, file:line] (old locations moved by line_map), and the
+    export's SHA-256. The export must agree with the row: its first failed check is in the set
+    and the number of failed checks equals the row's n_failed."""
+    base = artifact_root(root, row.get("source", ""))
+    if base is None:
+        return None, None, f"no artifacts of {row.get('source')!r} under {root}"
+    paths = glob.glob(os.path.join(base, "**", row["invocation"], "export.json"), recursive=True)
+    if len(paths) != 1:
+        return None, None, f"{len(paths)} export.json for {row['invocation']} under {base}"
+    try:
+        entries = {h["name"]: h for h in load_json(paths[0]).get("harnesses", [])}
+    except (ValueError, KeyError) as err:
+        return None, None, f"{paths[0]}: {err}"
+    entry = entries.get(row["harness"])
+    if entry is None:
+        return None, None, f"{row['harness']} absent from {paths[0]}"
+    items = []
+    for prop in entry.get("failed_properties") or []:
+        loc = location(prop)
+        loc = map_location(loc, line_map) if line_map is not None else relative_location(loc)
+        items.append([prop.get("id", ""), prop.get("class", ""), prop.get("description", ""),
+                      loc])
+    ids = {i[0] for i in items}
+    if row.get("failed_id") and row["failed_id"] not in ids:
+        return None, None, f"{paths[0]}: first failed {row['failed_id']!r} of the row not in it"
+    if str(row.get("n_failed", "")) not in ("", str(len(items))):
+        return None, None, f"{paths[0]}: {len(items)} failed checks, the row says {row['n_failed']}"
+    return sorted(items), file_sha256(paths[0]), None
+
+
+def anchor_compare(base, row, old_root, new_root, line_map):
+    """MATCH: the same outcome and the same multiset of failed checks (id, class, description,
+    file:line after the line map). The first failed check is shown, not compared: Kani does not
+    fix the order of failed_properties."""
+    was, was_sha, err_old = exported_failed(old_root, base, line_map)
+    now, now_sha, err_new = exported_failed(new_root, row)
+    info = {"export_sha256": {"previous": was_sha, "this run": now_sha}}
+    if err_old or err_new:
+        return "NO_SET", [e for e in (err_old, err_new) if e], info
+    diff = []
+    if summary_bucket(base) != summary_bucket(row):
+        diff.append(f"outcome: {summary_bucket(base)!r} -> {summary_bucket(row)!r}")
+    rest = list(now)
+    for item in was:
+        if item in rest:
+            rest.remove(item)
+        else:
+            diff.append(f"missing on this head: {item}")
+    diff += [f"extra on this head: {item}" for item in rest]
+    info["n_failed"] = len(now)
+    if not diff:
+        return "MATCH", [], info
+    return ("NO_RESULT" if summary_bucket(row) in ANCHOR_NO_RESULT else "MISMATCH"), diff, info
 
 
 def cmd_carry(args):
     """The N8 summary: this run's rows where it ran (full configs, subset harnesses, controls of
     its Kani, pr752 controls) and the previous census rows everywhere else, each row with
-    std_source and row_origin. Exit 3 when an anchor differs from its previous row, 1 on any
+    std_source and row_origin. Anchors are compared by outcome and the full multiset of failed
+    checks from both export.json (anchor_compare). Exit 3 when an anchor is not MATCH, 1 on any
     identity problem, else 0."""
     configs = load_configs(HERE)
     rows = load_harnesses(HERE)
@@ -2376,19 +2439,17 @@ def cmd_carry(args):
                         changed.append(row)
                 if config in sub_configs and name in anchors:
                     base = old_census.get((config, name))
+                    info = {}
                     if base is None:
                         verdict, diff = "NO_PREVIOUS_ROW", ["no previous row"]
+                    elif not (args.old_artifacts and args.new_artifacts):
+                        verdict, diff = "NO_SET", ["--old-artifacts and --new-artifacts needed"]
                     else:
-                        was, now = anchor_key(base, line_map), anchor_key(row)
-                        diff = [f"{k}: {was[k]!r} -> {now[k]!r}" for k in ANCHOR_KEYS
-                                if was[k] != now[k]]
-                        verdict = "MATCH" if not diff else \
-                            "NO_RESULT" if summary_bucket(row) in ("NOT_RUN", "TIMEOUT", "OOM_CAP",
-                                                                   "OOM_GUARD", "OOM_OTHER",
-                                                                   "CRASH") else "MISMATCH"
+                        verdict, diff, info = anchor_compare(base, row, args.old_artifacts,
+                                                             args.new_artifacts, line_map)
                     row["anchor_verdict"] = verdict
                     anchors_out.append({"config": config, "harness": name, "verdict": verdict,
-                                        "diff": diff, "row": row, "base": base})
+                                        "diff": diff, "row": row, "base": base, **info})
                 out.append(row)
                 continue
             # Carried: the harness is unchanged on this head and the config ran a subset only.
@@ -2468,7 +2529,11 @@ def cmd_carry(args):
                          "carried": sum(r["config"] == c and r["row_origin"] == "carried"
                                         and r["partition"] != "0" for r in out)}
                      for c in configs["configs"]},
-            "anchors": [{k: a[k] for k in ("config", "harness", "verdict", "diff")}
+            "anchor_criterion": "same outcome and the same multiset of failed checks (id, class, "
+                                "description, file:line after the line map) from both "
+                                "export.json; the first failed check is shown, not compared",
+            "anchors": [{k: a.get(k) for k in ("config", "harness", "verdict", "diff",
+                                               "export_sha256", "n_failed")}
                         for a in anchors_out],
             "anchors_ok": not mismatched, "problems": problems, "notes": notes,
             "ok": not problems and not mismatched}
@@ -2518,21 +2583,23 @@ def render_carry(rows, summaries, meta, anchors, changed, configs):
                      f"({meta['harnesses_sha256']}); every carried row names Std "
                      f"{meta['previous_std'][:10]}, the Kani commit and flags of its config and "
                      "passed identity; every harness new on this head was rerun.")
-    lines += ["", "## Anchors", "", "Unchanged harnesses rerun on this head. MATCH: same outcome "
-              "and the same first failed check (id, class, description, and location after the "
-              "line map of configs.json). Anything else stops the comparison.", "",
-              "| Config | Harness | Verdict | Before | After | First failed check | Location | "
-              "VT before s | VT after s | Properties before / after |",
-              "| --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |"]
+    lines += ["", "## Anchors", "", "Unchanged harnesses rerun on this head. MATCH: the same "
+              "outcome and the same multiset of failed checks (id, class, description, file:line "
+              "after the line map of configs.json), read from the export.json of both runs. The "
+              "first failed check is shown, not compared. Anything else stops the comparison.",
+              "", "| Config | Harness | Verdict | Before | After | Failed checks | First failed "
+              "check (this head) | Location | VT before s | VT after s | Properties before / "
+              "after |", "| --- | --- | --- | --- | --- | ---: | --- | --- | ---: | ---: | --- |"]
     for a in anchors:
         r, b = a["row"], a["base"] or {}
         lines.append(f"| {a['config']} | `{short(a['harness'])}` | {a['verdict']} | "
                      f"{summary_bucket(b) if b else ''} | {summary_bucket(r)} | "
+                     f"{a.get('n_failed', '')} | "
                      f"{r.get('failed_id', '')[:90]} | {relative_location(r.get('failed_location'))}"
                      f" | {b.get('verification_time_s', '')} | {r.get('verification_time_s', '')}"
                      f" | {b.get('n_properties', '')} / {r.get('n_properties', '')} |")
         for d in a["diff"]:
-            lines.append(f"|  | | | | | {d[:200].replace('|', '/')} | | | | |")
+            lines.append(f"|  | | | | | | {d[:200].replace('|', '/')} | | | | |")
     lines += ["", "## Rows measured on this head", "",
               "| Config | Harness | Role | Before | After | First failed check | Location | VT s |"
               " Peak GiB |", "| --- | --- | --- | --- | --- | --- | --- | ---: | ---: |"]
@@ -2644,6 +2711,10 @@ def main(argv=None):
     p.add_argument("--old", required=True, help="final summary dir of the previous census")
     p.add_argument("--request", required=True, help="RUN-REQUEST.json of this run")
     p.add_argument("--baseline-a", default="", help="a.tsv of this head, for every row")
+    p.add_argument("--old-artifacts", default="", help="output dir of final-with-a.sh for the "
+                   "previous census (in/, reuse/<id>/artifacts, this-run.json): anchor exports")
+    p.add_argument("--new-artifacts", default="", help="output dir of final-n8.sh (in/, "
+                   "this-run.json): anchor exports of this run")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_carry)
     args = parser.parse_args(argv)
