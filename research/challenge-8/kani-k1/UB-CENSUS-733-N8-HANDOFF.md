@@ -1,6 +1,6 @@
 # Перепись классов UB для #733 на голове N8 · handoff
 
-**READY_FOR_REVIEW** · `go=NOT_GRANTED` · `proof_credit=NONE` · ledger **Item 2** · [задание](UB-CENSUS-733-N8-TASK.md) (g0 `919a2c6fb1`) · [перепривязка и ожидания по строкам](UB-CENSUS-733-N8-CLASSIFY.md) · прежняя перепись: [handoff](UB-CENSUS-733-HANDOFF.md), [разбор](UB-CENSUS-733-CLASSIFY.md)
+**READY_FOR_REVIEW** (доработка 1 после ревью GO_WITH_NITS: [раздел](#доработка-1-хэши-прошлой-сводки-в-carry); run `47650109015` запущен на W8b/T8) · `proof_credit=NONE` · ledger **Item 2** · [задание](UB-CENSUS-733-N8-TASK.md) (g0 `919a2c6fb1`) · [перепривязка и ожидания по строкам](UB-CENSUS-733-N8-CLASSIFY.md) · прежняя перепись: [handoff](UB-CENSUS-733-HANDOFF.md), [разбор](UB-CENSUS-733-CLASSIFY.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально — Git, статическая сверка, rustfmt, синтетические тесты (в том числе от `nobody`) и проверка `carry` на настоящей сводке `791b83df97`. В трекере только чтение: `gh api` голов трёх PR.
 
@@ -192,7 +192,7 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 
 ## Команда финальной сводки
 
-После завершения run `<RUN_ID>`, из Std-worktree на W8b или T8:
+После завершения run `<RUN_ID>`, из Std-worktree на ветке `local/ch8-ub-census-n8-carry-pins` (W8c `8cea0b6679`, [доработка 1](#доработка-1-хэши-прошлой-сводки-в-carry)): на W8b/T8 `carry` не сверяет хэши `aggregate.json` и `summaries.json` прошлой сводки.
 
 ```
 cd /root/verify-rust-std-ub-census-20261206
@@ -268,6 +268,47 @@ bash ch8-ub-census/final-n8.sh <RUN_ID> \
 Предлагаемая строка ledger:
 
 > | `<дата>` | SmallSort UB census for verify-rust-std 733 on the N8 head ba127f03ae: V2b (V1 + kani5234 48bb291524 + kani5235 7669852f4d) on all 255; U, V0, V1, U2 on 16 harnesses (11 whose checked code changed, 5 anchors); pr752 controls rejects_insert_tail_equal_begin_u64 and n8_fallback_corrupt_low_bit under kani_smallsort_controls in every config; v2b controls; pin discovery; --jobs=1, 13 GiB cap per CBMC process group, memguard 1 GiB, 600 s; the other 239 rows of U/V0/V1/U2 carried offline from the census of 791b83df97 with std_source per row | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261206: overlay 14ac8cfc3a, tools copy 76d8979a0e, tools efdd64b270, trigger 2365183d91; Kani pin 87c87010ed, V1 4caf097d84, U2 b66a0ebef3, V2b d712dc7880 (branch ch8-ub-census/v2b-20261206 in Tiramisu-Cake/kani); baseline A 47588539110; task g0 919a2c6fb1; review …; GO … | ch8-ub-census.yml … | RESERVED |
+
+## Доработка 1: хэши прошлой сводки в carry
+
+Ревью W8b/T8: GO_WITH_NITS. Run `47650109015` запущен координатором (Kani-ветка `v2b`, W8b, затем T8). Замечания 2–3 приняты как есть. Ветка `ci/ch8-ub-census-20261206` (`efdd64b270`) и trigger `2365183d91` не тронуты, push не было.
+
+**Замечание 1.** `census.py carry` читал из прошлой сводки `aggregate.json` (вердикт `cross_run_ok`, на W8b `census.py:2311`) и `summaries.json` (переносимые вердикты контролей pin/v1/u2, `:2425`) без проверки хэша. Закреплён был только `ub-census.csv`.
+
+**Что изменено.** Коммит **W8c** `8cea0b6679df2eb9db91bd36cbd514041eb624fe` (tree `946647f09b079520d0c889108f7c89c28d33b024`). Родитель — `efdd64b270`. `[skip ci]`, локальная ветка `local/ch8-ub-census-n8-carry-pins`, не `ci/…`, без push.
+
+- `configs.json → std.previous`: добавлены `summary_aggregate_sha256` = `6d9cb22e0f2db9a98de98e9c9ce26be4beb2c58c3a5d9e2529afa131a57d8e15` и `summary_summaries_sha256` = `9184912de9f101e2c9ddec3157f7b39688dc00dc80d9dc55ca95ace160671ac9`. Это файлы `/root/ch8-artifacts/ub-census-final-46949698771/summary/`, рядом с уже закреплённым `ub-census.csv` (`e7017416…1710`). Других изменений в `configs.json` нет.
+- `census.py carry`: список `PREVIOUS_SUMMARY_FILES` — три файла и их ключи. Каждый сверяется до чтения одинаково.
+  - Отсутствие файла или другой SHA-256 — проблема идентичности: `<путь>: SHA-256 differs from configs.json std.previous <ключ>` или `<путь>: missing`. Код выхода 1, раздел «Carry checks» — FAILED.
+  - Отсутствующий файл больше не роняет `carry` трассой: он читается как пустой, проблема уже записана.
+  - Все три хэша пишутся в `carry.json` и в строку OK раздела «Carry checks».
+- `RUN-REQUEST.json` на этой ветке: только `inputs_sha256` для `census.py` и `configs.json` (`go=false` как на W8b). Gate работает только в CI, а run `47650109015` идёт на `efdd64b270`. Aggregate этого run на W8c даёт тот же результат: у `census.py` изменена только `carry`, у `configs.json` — только два новых ключа `std.previous`. Census/control-коммиты, Kani, конфигурации и pr752-контроли не менялись.
+
+**Тесты** (`CarryTests.test_carry_identity`, новые случаи). Фикстура закрепляет хэши всех трёх файлов синтетической прошлой сводки. Каждый случай даёт код 1 и проблему с нужным ключом:
+- подменённый `aggregate.json`, который по-прежнему заявляет `cross_run_ok: true`;
+- подменённый вердикт контроля в `summaries.json`;
+- удалённый `summaries.json`.
+
+**Проверки.**
+- `test_census.py` — 63 OK, два прогона подряд и от `nobody` (2 git-зависимых пропуска). `test_baseline_a.py` — 3 OK. `git diff --cached --check` чисто.
+- `carry` на настоящей сводке `791b83df97` с прежним синтетическим «этим run»: код 0, строка OK называет все три хэша.
+- Тот же вызов с `summaries.json`, переписанным с другим отступом (содержание то же): код 1, `summaries.json: SHA-256 differs from configs.json std.previous summary_summaries_sha256`.
+
+| Файл на W8c | SHA-256 |
+| --- | --- |
+| `census.py` | `4fa3a64689758fc232a5bec157e069eed2afd2fbf350ee5ef4a0d7326a199052` |
+| `configs.json` | `77e0932c3d4bfe015501333393a59e28d59223292d098f95a48bf832c00d7f10` |
+| `test_census.py` | `be5db5b0124c67500e65c577b03e4b15522bffe46c38ccd2fe749f5af55aaf51` |
+
+**Финальная сводка run `47650109015`** — с W8c:
+
+```
+git -C /root/verify-rust-std-ub-census-20261206 switch local/ch8-ub-census-n8-carry-pins
+cd /root/verify-rust-std-ub-census-20261206
+bash ch8-ub-census/final-n8.sh 47650109015 \
+  /root/ch8-artifacts/ub-census-final-46949698771/summary \
+  /root/ch8-artifacts/ub-census-n8-47650109015
+```
 
 ## Риски и границы
 
