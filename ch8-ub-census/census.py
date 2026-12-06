@@ -2232,6 +2232,9 @@ def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
 
 # ---------------------------------------------------------------- carry
 
+PREVIOUS_SUMMARY_FILES = (("ub-census.csv", "summary_csv_sha256"),
+                          ("aggregate.json", "summary_aggregate_sha256"),
+                          ("summaries.json", "summary_summaries_sha256"))
 CARRY_FIELDS = ["std_source", "row_origin", "carried_from", "n8_prev_config",
                 "n8_prev_outcome", "n8_prev_failed_id", "n8_prev_failed_location",
                 "n8_prev_verification_time_s", "n8_prev_kani_commit", "anchor_verdict"]
@@ -2305,10 +2308,20 @@ def cmd_carry(args):
     anchors = [n for n in names if n in set(subset.get("anchors") or [])]
     if subset:
         problems += check_subset(subset, request, configs, rows)
+    # Every file read from the previous summary is pinned in configs.json std.previous: the rows
+    # (ub-census.csv), its identity verdict (aggregate.json) and the control verdicts carried
+    # from it (summaries.json).
     old_csv = os.path.join(args.old, "ub-census.csv")
-    if file_sha256(old_csv) != prev["summary_csv_sha256"]:
-        problems.append(f"{old_csv}: SHA-256 differs from configs.json std.previous")
-    old_meta = load_json(os.path.join(args.old, "aggregate.json"))
+    for name, key in PREVIOUS_SUMMARY_FILES:
+        path = os.path.join(args.old, name)
+        if not os.path.exists(path):
+            problems.append(f"{path}: missing")
+        elif file_sha256(path) != prev[key]:
+            problems.append(f"{path}: SHA-256 differs from configs.json std.previous {key}")
+    previous_json = lambda name, empty: (  # noqa: E731 - a missing file is a problem above
+        load_json(os.path.join(args.old, name)) if os.path.exists(os.path.join(args.old, name))
+        else empty)
+    old_meta = previous_json("aggregate.json", {})
     if not old_meta.get("cross_run_ok"):
         problems.append("previous aggregate: cross_run_ok is not true")
     new_meta = load_json(os.path.join(args.new, "aggregate.json"))
@@ -2424,7 +2437,7 @@ def cmd_carry(args):
         if r["partition"] != "0" and std_part.get(r["harness"]):
             r["std_partition"] = std_part[r["harness"]]
 
-    old_summaries = load_json(os.path.join(args.old, "summaries.json"))
+    old_summaries = previous_json("summaries.json", [])
     new_summaries = load_json(os.path.join(args.new, "summaries.json"))
     summaries = [dict(s, carried=False) for s in new_summaries] + [
         dict(s, carried=True) for s in old_summaries
@@ -2445,6 +2458,8 @@ def cmd_carry(args):
     meta = {"schema": "ch8-ub-census-carry-v1", "proof_credit": "NONE",
             "std": std["census_commit"], "previous_std": prev["commit"],
             "previous_summary_csv_sha256": prev["summary_csv_sha256"],
+            "previous_summary_aggregate_sha256": prev["summary_aggregate_sha256"],
+            "previous_summary_summaries_sha256": prev["summary_summaries_sha256"],
             "previous_harnesses_sha256": prev["harnesses_sha256"],
             "harnesses_sha256": file_sha256(os.path.join(HERE, "harnesses.tsv")),
             "full_configs": full, "subset_configs": sub_configs, "subset": sorted(listed),
@@ -2496,7 +2511,9 @@ def render_carry(rows, summaries, meta, anchors, changed, configs):
         lines += ["FAILED:"] + [f"- {p}" for p in meta["problems"]]
     else:
         lines.append(f"OK: the previous summary has SHA-256 {meta['previous_summary_csv_sha256']}"
-                     " and passed its cross-run identity; the previous harness list has SHA-256 "
+                     f" (aggregate.json {meta['previous_summary_aggregate_sha256']}, "
+                     f"summaries.json {meta['previous_summary_summaries_sha256']}) and passed "
+                     "its cross-run identity; the previous harness list has SHA-256 "
                      f"{meta['previous_harnesses_sha256']} and is contained in this one "
                      f"({meta['harnesses_sha256']}); every carried row names Std "
                      f"{meta['previous_std'][:10]}, the Kani commit and flags of its config and "

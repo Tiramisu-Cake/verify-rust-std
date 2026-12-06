@@ -2386,8 +2386,8 @@ class CarryTests(unittest.TestCase):
                               ("u2", "u2-U2"))])
         cfg_path = os.path.join(self.root, "configs.json")
         doc = census.load_json(cfg_path)
-        doc["std"]["previous"]["summary_csv_sha256"] = census.file_sha256(
-            os.path.join(self.old_dir, "ub-census.csv"))
+        for name, key in census.PREVIOUS_SUMMARY_FILES:
+            doc["std"]["previous"][key] = census.file_sha256(os.path.join(self.old_dir, name))
         census.write_json(cfg_path, doc)
 
     def write_new(self, mutate=None):
@@ -2514,7 +2514,18 @@ class CarryTests(unittest.TestCase):
             (lambda: census.write_json(os.path.join(self.new_dir, "aggregate.json"),
                                        {"cross_run_ok": False}), "this aggregate: cross_run_ok"),
             (lambda: open(os.path.join(self.old_dir, "ub-census.csv"), "a").write("x\n"),
-             "SHA-256 differs"),
+             "SHA-256 differs from configs.json std.previous summary_csv_sha256"),
+            # A substituted aggregate.json that still claims cross_run_ok.
+            (lambda: census.write_json(os.path.join(self.old_dir, "aggregate.json"),
+                                       {"cross_run_ok": True, "identity_problems": []}),
+             "SHA-256 differs from configs.json std.previous summary_aggregate_sha256"),
+            # A substituted control verdict in summaries.json.
+            (lambda: census.write_json(os.path.join(self.old_dir, "summaries.json"), [
+                dict(s, control={"valid_pos": dict(s["control"]["valid_pos"], verdict="X")})
+                for s in census.load_json(os.path.join(self.old_dir, "summaries.json"))]),
+             "SHA-256 differs from configs.json std.previous summary_summaries_sha256"),
+            (lambda: os.remove(os.path.join(self.old_dir, "summaries.json")),
+             "summaries.json: missing"),
         ]
         for apply, needle in cases:
             self.write_old()
