@@ -1,6 +1,6 @@
 # Перепись классов UB для #733 на голове N8 · handoff
 
-**READY_FOR_REVIEW** (доработка 1 после ревью GO_WITH_NITS: [раздел](#доработка-1-хэши-прошлой-сводки-в-carry); run `47650109015` запущен на W8b/T8) · `proof_credit=NONE` · ledger **Item 2** · [задание](UB-CENSUS-733-N8-TASK.md) (g0 `919a2c6fb1`) · [перепривязка и ожидания по строкам](UB-CENSUS-733-N8-CLASSIFY.md) · прежняя перепись: [handoff](UB-CENSUS-733-HANDOFF.md), [разбор](UB-CENSUS-733-CLASSIFY.md)
+**READY_FOR_REVIEW** (итог run `47650109015` и доработка 2 — критерий якорей: [раздел](#доработка-2-якоря-по-множеству-упавших-проверок); доработка 1 — хэши прошлой сводки: [раздел](#доработка-1-хэши-прошлой-сводки-в-carry)) · `proof_credit=NONE` · ledger **Item 2** · [задание](UB-CENSUS-733-N8-TASK.md) (g0 `919a2c6fb1`) · [перепривязка и ожидания по строкам](UB-CENSUS-733-N8-CLASSIFY.md) · прежняя перепись: [handoff](UB-CENSUS-733-HANDOFF.md), [разбор](UB-CENSUS-733-CLASSIFY.md)
 
 Cargo, rustc, Kani и CBMC локально не запускались. Push, dispatch, изменений Actions variables и публикаций не было. Локально — Git, статическая сверка, rustfmt, синтетические тесты (в том числе от `nobody`) и проверка `carry` на настоящей сводке `791b83df97`. В трекере только чтение: `gh api` голов трёх PR.
 
@@ -192,7 +192,7 @@ head/scripts/run-kani.sh --path $GITHUB_WORKSPACE/head --kani-args \
 
 ## Команда финальной сводки
 
-После завершения run `<RUN_ID>`, из Std-worktree на ветке `local/ch8-ub-census-n8-carry-pins` (W8c `8cea0b6679`, [доработка 1](#доработка-1-хэши-прошлой-сводки-в-carry)): на W8b/T8 `carry` не сверяет хэши `aggregate.json` и `summaries.json` прошлой сводки.
+После завершения run `<RUN_ID>`, из Std-worktree на ветке `local/ch8-ub-census-n8-anchor-sets` (W8d `c17e9209c9`, [доработка 2](#доработка-2-якоря-по-множеству-упавших-проверок); поверх W8c `8cea0b6679`, [доработка 1](#доработка-1-хэши-прошлой-сводки-в-carry)): на W8b/T8 `carry` не сверяет хэши `aggregate.json` и `summaries.json` прошлой сводки.
 
 ```
 cd /root/verify-rust-std-ub-census-20261206
@@ -268,6 +268,78 @@ bash ch8-ub-census/final-n8.sh <RUN_ID> \
 Предлагаемая строка ledger:
 
 > | `<дата>` | SmallSort UB census for verify-rust-std 733 on the N8 head ba127f03ae: V2b (V1 + kani5234 48bb291524 + kani5235 7669852f4d) on all 255; U, V0, V1, U2 on 16 harnesses (11 whose checked code changed, 5 anchors); pr752 controls rejects_insert_tail_equal_begin_u64 and n8_fallback_corrupt_low_bit under kani_smallsort_controls in every config; v2b controls; pin discovery; --jobs=1, 13 GiB cap per CBMC process group, memguard 1 GiB, 600 s; the other 239 rows of U/V0/V1/U2 carried offline from the census of 791b83df97 with std_source per row | item 2 | fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261206: overlay 14ac8cfc3a, tools copy 76d8979a0e, tools efdd64b270, trigger 2365183d91; Kani pin 87c87010ed, V1 4caf097d84, U2 b66a0ebef3, V2b d712dc7880 (branch ch8-ub-census/v2b-20261206 in Tiramisu-Cake/kani); baseline A 47588539110; task g0 919a2c6fb1; review …; GO … | ch8-ub-census.yml … | RESERVED |
+
+## Доработка 2: якоря по множеству упавших проверок
+
+Run `47650109015` (trigger `2365183d91`, `success`, все job зелёные). Первый `final-n8.sh` на W8c (`/root/ch8-artifacts/ub-census-n8-47650109015`) вернул **код 3**: якорь U `types::sorted_permutation_traits_fallback_cell_u8_n0_to2` разошёлся по первой упавшей проверке. Исход в обоих прогонах UNSUPPORTED. В обоих `export.json` те же три `unsupported_construct`-проверки с теми же id, классом, описанием, файлом и строкой, и то же `n_properties` 734. Отличается только порядок в `failed_properties`. Остановка и сообщение — по правилу. Решение координатора — вариант 1 со строгим критерием.
+
+**Критерий изменён после того, как был виден результат.** Это отмечено явно. Новый критерий строже прежнего, а не мягче:
+- прежний сравнивал исход и одну проверку — первую по порядку Kani — по id, классу, описанию и месту. Он пропустил бы лишнюю или пропавшую проверку, если первая совпала;
+- новый требует совпадения исхода и **всего мультимножества** упавших проверок (id, класс, описание, `файл:строка` после карты строк). Любая лишняя, недостающая или изменённая проверка, а также отсутствующий export, дают код 3;
+- первая проверка показывается в сводке, но не сравнивается: Kani не фиксирует порядок `failed_properties`. Это единственное, в чём новый критерий не требует большего, чем прежний.
+
+Каждое из множеств привязано к закреплённой строке CSV: первая проверка строки входит в множество, а число проверок равно `n_failed` строки. Иначе вердикт `NO_SET` и тоже код 3. Порядок не исследовался: множества равны, `array/mod.rs` и Kani не менялись.
+
+**Коммит.** **W8d** `c17e9209c99dc989867d88871ba2c633c258c03f` (tree `1611d7fdebd31eab3f4419487daa95d0647caff6`). Родитель — W8c `8cea0b6679`, `[skip ci]`, локальная ветка `local/ch8-ub-census-n8-anchor-sets`, без push. Ветка `ci/…`, trigger и W8c не тронуты.
+- `census.py`: `anchor_compare` и `exported_failed` вместо `anchor_key`.
+  - Export находится по `source` и `invocation` строки: `reuse/<id>/artifacts` или `in/` по `this-run.json`.
+  - В `carry.json` пишутся критерий, число проверок и SHA-256 обоих `export.json` каждого якоря.
+  - Новые аргументы `--old-artifacts` и `--new-artifacts`; без них якоря не сравниваются, код 3.
+- `final-n8.sh` передаёт каталог прошлой сводки (`ub-census-final-46949698771` с `in/`, `reuse/`) и свой выходной каталог.
+- Тест `CarryTests.test_anchor_sets` на множестве из двух проверок:
+  - перестановка порядка → MATCH (код 0);
+  - дубль, недостающая проверка, изменённое описание → MISMATCH (код 3);
+  - первая проверка строки вне export → NO_SET (код 3);
+  - нет каталогов артефактов → код 3.
+
+  Прежние случаи `test_anchor_mismatch_stops` (другой исход, несдвинутое место, TIMEOUT) остаются кодом 3.
+- `test_census.py` — 64 OK, два прогона подряд и от `nobody`. `test_baseline_a.py` — 3 OK. Дайджесты `RUN-REQUEST.json` на этой ветке обновлены (`go=false`), как в доработке 1.
+
+| Файл на W8d | SHA-256 |
+| --- | --- |
+| `census.py` | `889314fc30e905ee41ce6aa7ae5770553c44536079680908a387753cf830e632` |
+| `test_census.py` | `68c37a839b314430bf9f137d04e8930ec4cfc35d2aa31c786f0543a98b592ff4` |
+| `final-n8.sh` | `d03b266e2c6efdd1ca53c8bc8fb0e686358a550e6a4411ce6e2bb1332293d1a6` |
+
+### Итог run 47650109015
+
+`final-n8.sh 47650109015 … /root/ch8-artifacts/ub-census-n8-47650109015-set` на W8d: aggregate — код 0, `carry` — код 0.
+- Идентичность: 27 вызовов, сквозная OK; три файла прошлой сводки сверены с `configs.json`.
+- Якоря: **20/20 MATCH**.
+- Кандидатов в реальное нарушение нет. Разбор — [N8-CLASSIFY, раздел 3](UB-CENSUS-733-N8-CLASSIFY.md#3-не-verified-строки-нового-набора-и-v2b-факты).
+
+| Config | Этот run / перенесено | VERIFIED | FAILED | UNSUPPORTED | TIMEOUT | OOM_CAP | OOM_GUARD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| U | 16 / 239 | 37 | 0 | 196 | 11 | 11 | 0 |
+| V0 | 16 / 239 | 15 | 0 | 240 | 0 | 0 | 0 |
+| V1 | 16 / 239 | 245 | 0 | 0 | 10 | 0 | 0 |
+| V2b | 255 / 0 | 247 | 0 | 0 | 8 | 0 | 0 |
+| U2 | 16 / 239 | 71 | 76 | 46 | 33 | 23 | 6 |
+
+Все ожидания до прогона сбылись.
+- Листы на U/U2 — UNSUPPORTED (kani#3300), на V0 — UNSUPPORTED (kani3762), на V1/V2b — VERIFIED.
+- `n8_fallback_original` VERIFIED во всех пяти конфигурациях.
+- Три прежних Check `insert_tail` сохранили исход.
+- pr752-контроли — MATCH во всех пяти, по одной ожидаемой проверке.
+- Контроль V2b — MATCH.
+- V2b против V2: 246 из 247 без изменений, одно TIMEOUT → VERIFIED (`insertion_safety_u64_n20_offsets5_to8`, 501 с).
+
+Ресурсы: пик CBMC 6,83 GiB, OOM нет, memguard не срабатывал, минимум MemAvailable 7,4 GiB.
+
+Выход (`/root/ch8-artifacts/ub-census-n8-47650109015-set/`):
+
+| Файл | SHA-256 |
+| --- | --- |
+| `final/ub-census.csv` | `4a76f94134a73424a014d540ba9dd5c43278a42d60b608d41d091e73ce567c51` |
+| `final/carry.json` | `2df6d8491e9b09a6fade310380d010befd5114674aa40096e73447cc7e5e847f` |
+| `final/SUMMARY.md` | `3cdf0f35e48b58e16c626a0560fca9da316e09de5555c7aef32a4d258389cf1e` |
+| `run/ub-census.csv` | `f88dfb61f57f29e3ad47fdb576aff755e87dcad12c94ee17f4ed97eb9be328fe` |
+
+**Нит в сводке, данные не затронуты.** В `final/SUMMARY.md`, таблица «Rows measured on this head», `render_carry` заменяет `|` на `/` во всей строке, а не только в описании проверки. Строки этой таблицы поэтому не рендерятся как Markdown. CSV и остальные таблицы верны, а разбор в N8-CLASSIFY сделан по CSV. Исправление — одна скобка в `render_carry`, в этот раунд не вносилось.
+
+Предлагаемая строка ledger (итог):
+
+> | 2026-12-06 | SmallSort UB census for verify-rust-std 733 on the N8 head ba127f03ae, result | item 2 | run 47650109015 on fork Tiramisu-Cake/verify-rust-std ci/ch8-ub-census-20261206 (overlay 14ac8cfc3a, tools efdd64b270, trigger 2365183d91; Kani pin 87c87010ed, V1 4caf097d84, U2 b66a0ebef3, V2b d712dc7880); final summary offline with census.py carry at W8d c17e9209c9 (local; W8c 8cea0b6679 pins the previous summary files; the anchor criterion was changed after the W8c run stopped with code 3 on an order-only difference, to the stricter full multiset of failed checks); task g0 919a2c6fb1, handoff g0 …; review …; GO … | ch8-ub-census.yml 47650109015 | SUCCESS: 24/24 jobs. 255 × 5 (this run / carried from 791b83df97): U 16/239 → 37 VERIFIED, 196 UNSUPPORTED, 11 TIMEOUT, 11 OOM_CAP; V0 16/239 → 15 VERIFIED, 240 UNSUPPORTED; V1 16/239 → 245 VERIFIED, 10 TIMEOUT; V2b 255/0 → 247 VERIFIED, 8 TIMEOUT; U2 16/239 → 71 VERIFIED, 76 FAILED, 46 UNSUPPORTED, 33 TIMEOUT, 23 OOM_CAP, 6 OOM_GUARD. Anchors 20/20 MATCH (outcome and full set of failed checks). New leaves UNSUPPORTED on U/U2 (kani#3300 fn-pointer comparator) and V0 (kani3762), VERIFIED on V1/V2b; n8_fallback_original VERIFIED in all five; the three earlier insert_tail Checks unchanged; pr752 controls rejects_insert_tail_equal_begin_u64 and n8_fallback_corrupt_low_bit MATCH in all five; v2b controls MATCH; V2b vs V2 on 247: 246 same, 1 TIMEOUT→VERIFIED (insertion_safety_u64_n20_offsets5_to8, 501 s). No FAILED outside the known groups, no new group, no candidate violation. Peak CBMC 6.83 GiB, no OOM, memguard idle. VT vs A (47588539110) sum/median: V2b 2.52/1.84, V1 2.51/1.81, U 7.18/5.19, U2 7.57/5.19. Out /root/ch8-artifacts/ub-census-n8-47650109015-set |
 
 ## Доработка 1: хэши прошлой сводки в carry
 
