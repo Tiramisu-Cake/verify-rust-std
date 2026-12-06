@@ -20,6 +20,23 @@ unset WORKER_INDEX WORKER_TOTAL KANI_JOBS RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUST
 # shellcheck source=/dev/null
 source "$out/env.sh"
 mapfile -t kargs < "$out/kani-args.txt"
+
+# The pr752 controls compile only with their cfg, which reaches rustc through RUSTFLAGS
+# (kani-driver appends RUSTFLAGS to every rustc call of verify-std). run-kani.sh would also pass
+# it to `cargo build-dev` of Kani, so it is set only when an earlier invocation of this job has
+# built the requested Kani already; run-kani.sh then skips the build (check_binary_exists).
+rustflags=$(jq -r '.rustflags // ""' "$out/request.json")
+if [[ -n "$rustflags" ]]; then
+  want=$(jq -r '.kani.commit' "$out/request.json")
+  have=$(git -C "$std/kani_build" rev-parse HEAD 2>/dev/null || true)
+  if [[ "$have" != "$want" || ! -x "$std/kani_build/target/kani/bin/kani-driver" ]]; then
+    echo "census: RUSTFLAGS invocation needs Kani $want built by an earlier invocation" \
+         "(kani_build HEAD '${have}')" >&2
+    echo "no-prior-kani-build" > "$out/run-kani.exit"
+    exit 0
+  fi
+  export RUSTFLAGS="$rustflags"
+fi
 export CENSUS_RSS_LOG="$out/cbmc-rss.jsonl"
 CENSUS_RSS_CAP_KIB=$(jq -r '.rss_cap_kib' "$out/request.json")
 export CENSUS_RSS_CAP_KIB
@@ -43,7 +60,7 @@ sampler=$!
 
 {
   echo "argv: $std/scripts/run-kani.sh --path $std --kani-args ${kargs[*]}"
-  env | grep -E '^(KANI_|CENSUS_|PATH=)' | sort
+  env | grep -E '^(KANI_|CENSUS_|PATH=|RUSTFLAGS=)' | sort
 } > "$out/invocation.txt"
 
 set +e

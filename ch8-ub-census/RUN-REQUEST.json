@@ -1,169 +1,67 @@
 {
-  "attempt": 3,
-  "branch": "ci/ch8-ub-census-20261202",
-  "go": true,
+  "attempt": 0,
+  "branch": "ci/ch8-ub-census-20261206",
+  "go": false,
   "inputs_sha256": {
-    "../.github/workflows/ch8-ub-census.yml": "ff39ceb965f2550002f5181757c466225369c46ce8a0956713918ad474b579a5",
+    "../.github/workflows/ch8-ub-census.yml": "daa77f00eb9eb77aa924de874d2fe7eb730e7043a3d43a1e1e363766fb3615d6",
     "cbmc_wrap.py": "b51ec03ed44d5cd4ae7e1ba796846a371001c601932ee6c094f8b89fea48e4d1",
-    "census.py": "33388cf06633a9f829b01c07d88927102c791aa2b6ec953a2159645b4cd0287f",
-    "configs.json": "c3a84462ee1057e5191d962481148e8f348ace459569bfab5c4181413ef3103e",
-    "harnesses.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
+    "census.py": "f493a36a0608d0d9691130db991ad1749d77ea268e73af1058041489c3eac2c6",
+    "configs.json": "5b6a1942d83965af9fd27c8631455ed4e690d7d0746fe6904e6253bc170e7d69",
+    "harnesses.tsv": "b7c28233bd183505eda88ae0efadd2889e1eeaba98ec640844f06f43f135d7ff",
     "known-issues.json": "ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e",
     "pack-outputs.sh": "c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2",
-    "run-invocation.sh": "4b49d263c65bc69591fa3e6ba71b41f8b37e704aca6f8d135376622b06f4d1df"
+    "previous/harnesses-791b83df97.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
+    "run-invocation.sh": "f31e161ea5145619f38d1e92065d48a48b31e88103ca9dda21c688b2bdf28357"
   },
-  "note": "Attempt 3 reruns only the OOM_CAP, OOM_GUARD and TIMEOUT rows of U and U2 from run 46932516397 (explicit harness lists in run.census_retry, 6 per job, --jobs=1, 13 GiB RSS cap per CBMC process group, memguard 1 GiB, harness timeout 600 s) and aggregates them with U and U2 of run 46932516397 and V0, V1, V2, the controls and the discovery of run 46909974898; each retried row replaces its run 46932516397 row. The trigger commit changes only go to true and attempt to 3. proof_credit=NONE.",
-  "reuse": [
-    {
-      "census_configs": [
+  "note": "UB census on the N8 head ba127f03ae. Runs V2b (Kani V1 plus the reviewed kani5234 and kani5235 heads) on all 255 harnesses, U, V0, V1 and U2 on the 11 harnesses whose checked code changed and 5 unchanged anchors, the v2b controls on overlay 14ac8cfc3a, the pr752 controls rejects_insert_tail_equal_begin_u64 and n8_fallback_corrupt_low_bit under kani_smallsort_controls for every config, and the discovery on the pin; every invocation --jobs=1, 13 GiB RSS cap per CBMC process group, memguard 1 GiB, timeout 600 s. Nothing is reused here: census.py carry adds the rows of the census of 791b83df97 for the unchanged harnesses offline, each marked with its Std commit. The trigger commit changes only go to true and attempt to 1. proof_credit=NONE.",
+  "proof_credit": "NONE",
+  "reuse": [],
+  "run": {
+    "census_configs": [
+      "V2b"
+    ],
+    "census_subset": {
+      "affected": [
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_fallback_original",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r1_check",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r2_check",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r3_check",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r4_check",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r5_check",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r6_check",
+        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r7_check",
+        "slice::sort::shared::smallsort::verify::helper_contracts::insert_tail_safety_u64_tail1_to4_backing5",
+        "slice::sort::shared::smallsort::verify::insert_tail_contracts::insert_tail_safety_u64_backing17_tail1_to7",
+        "slice::sort::shared::smallsort::verify::insert_tail_contracts::insert_tail_safety_u64_backing17_tail8_to15"
+      ],
+      "anchors": [
+        "slice::sort::shared::smallsort::verify::helper_contracts::insertion_safety_u64_len2",
+        "slice::sort::shared::smallsort::verify::merge::drop_fallback_drop_count_n8",
+        "slice::sort::shared::smallsort::verify::merge::fallback_sorted_permutation_u64_n7",
+        "slice::sort::shared::smallsort::verify::network::network_correctness_u8_n10",
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n0_to2"
+      ],
+      "configs": [
+        "U",
         "V0",
         "V1",
-        "V2"
-      ],
-      "conclusion": "failure",
-      "controls": [
-        "pin",
-        "v1",
-        "v2",
-        "u2"
-      ],
-      "discover": true,
-      "head_sha": "906c3338a436c290a76f393fc174476a06310174",
-      "run_attempt": 1,
-      "run_id": 46909974898
-    },
-    {
-      "census_configs": [
-        "U",
         "U2"
       ],
-      "conclusion": "success",
-      "controls": [],
-      "discover": false,
-      "head_sha": "fc52e085d644053ccf6fc5f2df2949bd7fa93efc",
-      "run_attempt": 1,
-      "run_id": 46932516397
-    }
-  ],
-  "run": {
-    "census_configs": [],
-    "census_retry": {
-      "base_run_id": 46932516397,
-      "harnesses": {
-        "U": [
-          "slice::sort::shared::smallsort::verify::helper_contracts::insertion_safety_u64_len2",
-          "slice::sort::shared::smallsort::verify::helper_contracts::insertion_safety_u64_len3",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n11_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n13",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n14",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n15_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n15_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n16_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n16_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n16_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n17_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n17_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n17_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n18_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n18_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n18_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets13_to16",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n6_to10"
-        ],
-        "U2": [
-          "slice::sort::shared::smallsort::verify::helper_contracts::insertion_safety_u64_len2",
-          "slice::sort::shared::smallsort::verify::helper_contracts::insertion_safety_u64_len3",
-          "slice::sort::shared::smallsort::verify::helper_contracts_wide::unstable_network_safety_u8_n32_stubbed",
-          "slice::sort::shared::smallsort::verify::merge::drop_general_drop_count_n16",
-          "slice::sort::shared::smallsort::verify::merge::route_safety_all_routes_n16",
-          "slice::sort::shared::smallsort::verify::merge::route_safety_all_routes_n8",
-          "slice::sort::shared::smallsort::verify::network::dispatch_reachability_network_u8_n18",
-          "slice::sort::shared::smallsort::verify::network::dispatch_reachability_stable_u8_n17",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_bytes16_n32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_bytes17_n32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_u8_n15_16_17",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_u8_n31_32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes16_n0_1_2_7_8",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes16_n15",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes16_n16",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes16_n17",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes17_n0_1_2_7_8",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes17_n15",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes17_n16",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes17_n17",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes85_n0_1_2_7_8",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes85_n15_16_17",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_bytes85_n32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_drop_u8_n0_1_2_7_8",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_drop_u8_n15_16_17",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_unstable_drop_u8_n32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_unstable_bytes16_n32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_unstable_bytes17_n32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_unstable_bytes86_n0_1_2_15_16",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_unstable_u8_n18_31_32",
-          "slice::sort::shared::smallsort::verify::network::dispatch_safety_unstable_u8_n8_9_12_13_17",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n11_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n13",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n14",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n15_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n15_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n15_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n16_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n16_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n16_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n17_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n17_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n17_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n18_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n18_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n18_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets13_to16",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n19_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets13_to16",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n20_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::insertion_safety_u64_n6_to10",
-          "slice::sort::shared::smallsort::verify::network::mutating_insertion_safety_cell_n20_offsets13_to16",
-          "slice::sort::shared::smallsort::verify::network::mutating_insertion_safety_cell_n20_offsets17_to20",
-          "slice::sort::shared::smallsort::verify::network::mutating_insertion_safety_cell_n20_offsets1_to4",
-          "slice::sort::shared::smallsort::verify::network::mutating_insertion_safety_cell_n20_offsets5_to8",
-          "slice::sort::shared::smallsort::verify::network::mutating_insertion_safety_cell_n20_offsets9_to12",
-          "slice::sort::shared::smallsort::verify::network::mutating_route_safety_cell_n13_to16",
-          "slice::sort::shared::smallsort::verify::network::mutating_route_safety_cell_n5_to8",
-          "slice::sort::shared::smallsort::verify::network::mutating_route_safety_cell_n9_to12",
-          "slice::sort::shared::smallsort::verify::network::network_correctness_u8_n13",
-          "slice::sort::shared::smallsort::verify::network::network_safety_unstable_u64_n0_to17",
-          "slice::sort::shared::smallsort::verify::network::network_safety_unstable_u64_n30",
-          "slice::sort::shared::smallsort::verify::network::network_safety_unstable_u64_n31",
-          "slice::sort::shared::smallsort::verify::network::network_safety_unstable_u64_n32",
-          "slice::sort::shared::smallsort::verify::tag_permutation::network_u8_n13",
-          "slice::sort::shared::smallsort::verify::trait_contracts::stable_sorts_permutation_u64_len3",
-          "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_general_drop_u8_n8"
-        ]
-      },
-      "outcomes": [
-        "OOM_CAP",
-        "OOM_GUARD",
-        "TIMEOUT"
-      ],
-      "resources": {
-        "jobs": 1,
-        "memguard_min_available_kib": 1048576,
-        "rss_cap_kib": 13631488
-      },
-      "shard_size": 6
+      "shard_size": 8
     },
-    "controls": [],
-    "discover": false
+    "controls": [
+      "v2b"
+    ],
+    "discover": true,
+    "pr_controls": {
+      "configs": [
+        "U",
+        "V0",
+        "V1",
+        "V2b",
+        "U2"
+      ]
+    }
   },
   "schema": "ch8-ub-census-run-request-v2"
 }

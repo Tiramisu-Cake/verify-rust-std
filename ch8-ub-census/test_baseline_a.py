@@ -121,7 +121,7 @@ class BaselineTests(unittest.TestCase):
                 w.writerow(dict(zip(fields, (c, "1", P + h, o, src, vt, ok))))
             w.writerow(dict(zip(fields, ("U2", "0", "ctl", "VERIFIED", "", "1", "true"))))
         self.assertEqual(baseline_a.main(["report", "--summary-dir", summary, "--baseline",
-                                          base, "--configs", "V1,U2"]), 0)
+                                          base, "--configs", "V1,U2", "--focus", "V1"]), 0)
         md = open(os.path.join(summary, "SUMMARY.md")).read()
         # V1: a (20/10) and b (200/20) count; c not VERIFIED, e missing in A, d excluded.
         self.assertIn("| V1 | 2 | 220.0 | 30.0 | 7.33 | 6.00 | 10.00 | 1 |", md)

@@ -1,55 +1,55 @@
 {
   "counts": {
-    "VERIFIED": 247
+    "VERIFIED": 255
   },
-  "harnesses": 247,
+  "harnesses": 255,
   "logs": [
     {
-      "harnesses_in_log": 552,
+      "harnesses_in_log": 554,
       "job_summary": [
-        552,
+        554,
         0,
-        552
+        554
       ],
-      "log": "ubuntu-p1-143487019223.log",
+      "log": "job-145889220303.txt",
       "std_partition": "1"
     },
     {
-      "harnesses_in_log": 552,
+      "harnesses_in_log": 554,
       "job_summary": [
-        552,
+        554,
         0,
-        552
+        554
       ],
-      "log": "ubuntu-p2-143487019392.log",
+      "log": "job-145889220226.txt",
       "std_partition": "2"
     },
     {
-      "harnesses_in_log": 552,
+      "harnesses_in_log": 554,
       "job_summary": [
-        552,
+        554,
         0,
-        552
+        554
       ],
-      "log": "ubuntu-p3-143487019325.log",
+      "log": "job-145889220266.txt",
       "std_partition": "3"
     },
     {
-      "harnesses_in_log": 552,
+      "harnesses_in_log": 554,
       "job_summary": [
-        552,
+        554,
         0,
-        552
+        554
       ],
-      "log": "ubuntu-p4-143487019185.log",
+      "log": "job-145889220234.txt",
       "std_partition": "4"
     }
   ],
   "per_std_partition": {
-    "2": 186,
-    "4": 61
+    "2": 187,
+    "4": 68
   },
   "proof_credit": "NONE",
   "schema": "ch8-ub-census-baseline-a-v1",
-  "source": "run 46888811073 attempt 1, Ubuntu jobs 143487019223 143487019392 143487019325 143487019185"
+  "source": "run 47588539110 (Std ba127f03ae, Kani pin 87c87010ed, no UB flag), Ubuntu jobs p1 145889220303, p2 145889220226, p3 145889220266, p4 145889220234"
 }

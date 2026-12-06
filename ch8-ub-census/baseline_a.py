@@ -150,7 +150,7 @@ def cmd_report(args):
     for r in base.values():
         a_counts[r["outcome"]] = a_counts.get(r["outcome"], 0) + 1
     lines = ["", "## Time against A", "",
-             f"A: {args.label}. Outcomes of the 247 harnesses in A: "
+             f"A: {args.label}. Outcomes of the {len(base)} harnesses in A: "
              + ", ".join(f"{k} {v}" for k, v in sorted(a_counts.items())) + ". "
              "Ratios use only harnesses VERIFIED both in the config and in A; A ran with "
              "--jobs 2 in the standard partitions next to non-SmallSort harnesses, the census "
@@ -217,10 +217,10 @@ def main(argv=None):
     p = sub.add_parser("report")
     p.add_argument("--summary-dir", required=True)
     p.add_argument("--baseline", required=True)
-    p.add_argument("--configs", default="V1,V2,U,U2")
-    p.add_argument("--focus", default="V1")
+    p.add_argument("--configs", default="V2b,V1,V0,U,U2")
+    p.add_argument("--focus", default="V2b")
     p.add_argument("--threshold", type=float, default=120.0)
-    p.add_argument("--label", default="run 46888811073, Std 791b83df97, Kani pin 87c87010ed, "
+    p.add_argument("--label", default="run 47588539110, Std ba127f03ae, Kani pin 87c87010ed, "
                    "no UB flag, Ubuntu partitions")
     p.set_defaults(func=cmd_report)
     args = parser.parse_args(argv)

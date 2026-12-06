@@ -90,17 +90,28 @@ class PrepareTests(unittest.TestCase):
         census.check_harness_list(self.configs, rows)
         kinds = [r["kind"] for r in rows]
         self.assertEqual((kinds.count("standard-harnesses"), kinds.count("contract-harnesses")),
-                         (186, 61))
+                         (187, 68))
         names = {r["harness"] for r in rows}
         for n7 in ("u8", "u64"):
             self.assertIn("slice::sort::shared::smallsort::verify::merge::"
                           f"fallback_sorted_permutation_{n7}_n7", names)
+        # The N8 head adds exactly the seven leaves and the composition to the previous 247.
+        previous = census.load_previous(self.configs)
+        old = {r["harness"]: r["kind"] for r in previous}
+        new = {r["harness"]: r["kind"] for r in rows if r["harness"] not in old}
+        prefix = "slice::sort::shared::smallsort::verify::fallback_n8::"
+        self.assertEqual(new, dict({prefix + f"n8_leaf_r{r}_check": "contract-harnesses"
+                                    for r in range(1, 8)},
+                                   **{prefix + "n8_fallback_original": "standard-harnesses"}))
+        self.assertTrue(all(old[r["harness"]] == r["kind"] for r in rows if r["harness"] in old))
+        self.assertEqual(census.PREVIOUS_LIST,
+                         self.configs["std"]["previous"]["harnesses_file"])
 
     def test_partitions_and_shards_cover_all_once_for_every_config(self):
         rows = census.load_harnesses()
         total = len(rows)
         shards = self.configs["census"]["shards"]
-        self.assertEqual(shards, 2)
+        self.assertEqual(shards, 3)
         for config in self.configs["configs"]:
             seen = []
             for part in range(1, self.configs["census"]["partitions"] + 1):
@@ -116,27 +127,28 @@ class PrepareTests(unittest.TestCase):
                                     set(part_names))
             self.assertEqual(len(seen), total)
             self.assertEqual(len(set(seen)), total)
-        sizes = [len(self.prepare("U", p, s)[1]["harnesses"]) for p in range(1, 5)
-                 for s in (1, 2)]
-        self.assertEqual(sizes, [31, 31, 31, 31, 31, 31, 31, 30])
-        plan = census.census_plan(self.configs, rows, ["U", "U2"])
-        self.assertEqual(len(plan), 16)
-        self.assertEqual(max(len(j["harnesses"]) for j in plan), 31)
+        sizes = [len(self.prepare("V2b", p, s)[1]["harnesses"]) for p in range(1, 5)
+                 for s in (1, 2, 3)]
+        self.assertEqual(sizes, [22, 21, 21, 22, 21, 21, 22, 21, 21, 21, 21, 21])
+        plan = census.census_plan(self.configs, rows, ["V2b"])
+        self.assertEqual(len(plan), 12)
+        self.assertEqual(max(len(j["harnesses"]) for j in plan), 22)
 
     def test_resources_in_request(self):
-        out, req = self.prepare("U2", 3, 2)
+        out, req = self.prepare("V2b", 3, 2)
         census_cfg = self.configs["census"]
         self.assertEqual((req["jobs"], req["rss_cap_kib"], req["memguard_min_available_kib"]),
-                         (2, 6 * 1024 * 1024, 1024 * 1024))
-        self.assertIn("--jobs=2", req["kani_args"])
-        self.assertLessEqual(req["jobs"] * req["rss_cap_kib"], census_cfg["runner_cap_budget_kib"])
-        # The worst shard (31 harnesses, all at the 600 s timeout, 2 at a time) fits the
-        # 320-minute run step with room for the ~10 minutes of setup seen in attempt 1.
-        worst = -(-31 // req["jobs"]) * census.timeout_seconds(req["harness_timeout"]) / 60
-        self.assertEqual(worst, 160)
-        self.assertLess(worst + 15, 320)
+                         (1, 13 * 1024 * 1024, 1024 * 1024))
+        self.assertIn("--jobs=1", req["kani_args"])
+        self.assertLessEqual(req["jobs"] * req["rss_cap_kib"],
+                             census_cfg["runner_cap_budget_single_kib"])
+        # The worst V2b shard (22 harnesses, all at the 600 s timeout, one at a time) fits the
+        # 260-minute run step with room for setup; the pr752 controls have their own 50 minutes.
+        worst = 22 * census.timeout_seconds(req["harness_timeout"]) / 60
+        self.assertEqual(worst, 220)
+        self.assertLess(worst + 15, 260)
         bad = json.loads(json.dumps(self.configs))
-        bad["census"]["rss_cap_kib"] = 7 * 1024 * 1024
+        bad["census"]["rss_cap_kib"] = 13 * 1024 * 1024 + 1
         tmp = os.path.join(self.tmp, "cfg")
         os.makedirs(tmp)
         census.write_json(os.path.join(tmp, "configs.json"), bad)
@@ -150,7 +162,7 @@ class PrepareTests(unittest.TestCase):
         n = len(req["harnesses"])
         self.assertEqual(args[0:2 * n:2], ["--harness"] * n)
         self.assertEqual(args[1:2 * n:2], [h["harness"] for h in req["harnesses"]])
-        self.assertEqual(args[2 * n:], ["--exact", "--jobs=2", "--output-format=terse",
+        self.assertEqual(args[2 * n:], ["--exact", "--jobs=1", "--output-format=terse",
                                         "-Z", "valid-value-checks", "--harness-timeout", "600s",
                                         "-Z", "export-json", "--export-json",
                                         os.path.join(out, "export.json"), "--output-into-files"])
@@ -177,8 +189,7 @@ class PrepareTests(unittest.TestCase):
 
     def test_control_invocations_and_markers(self):
         out = os.path.join(self.tmp, "ctl")
-        for kani, ids in (("pin", ["pin-off", "pin-U", "pin-V0"]), ("v1", ["v1-off", "v1-V1"]),
-                          ("v2", ["v2-off", "v2-V2"]), ("u2", ["u2-off", "u2-U2"])):
+        for kani, ids in (("v2b", ["v2b-off", "v2b-V2b"]),):
             self.assertEqual(census.main(["control", "--kani", kani, "--std", self.std,
                                           "--out", out + kani]), 0)
             got = open(os.path.join(out + kani, "invocations.txt")).read().split()
@@ -191,7 +202,13 @@ class PrepareTests(unittest.TestCase):
                 if on:
                     want = census.load_configs()["configs"][req["config"]]["ub_class"]
                     self.assertEqual(classes, {want})
-        req = census.load_json(os.path.join(out + "pin", "pin-U", "request.json"))
+        req = census.load_json(os.path.join(out + "v2b", "v2b-V2b", "request.json"))
+        self.assertEqual((req["std_commit"], req["std_tree"]),
+                         (self.configs["std"]["control_commit"],
+                          self.configs["std"]["control_tree"]))
+        for kani in ("pin", "v1", "u2"):
+            self.assertNotEqual(census.main(["control", "--kani", kani, "--std", self.std,
+                                             "--out", out + kani]), 0)
         text = open(os.path.join(self.std, req["control_file"])).read().splitlines()
         for ub_class, line in req["read_lines"].items():
             self.assertIn("ub-census-read: " + ("valid" if ub_class == "validity" else "uninit"),
@@ -411,7 +428,7 @@ class ControlVerdictTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.std = fake_std(os.path.join(self.tmp, "std"))
         self.base = os.path.join(self.tmp, "ctl")
-        census.main(["control", "--kani", "v1", "--std", self.std, "--out", self.base])
+        census.main(["control", "--kani", "v2b", "--std", self.std, "--out", self.base])
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -447,29 +464,29 @@ class ControlVerdictTests(unittest.TestCase):
                 else:
                     out.append(export_entry(h["harness"]))
             return out
-        verdict, _ = self.run_inv("v1-V1", entries)
+        verdict, _ = self.run_inv("v2b-V2b", entries)
         self.assertEqual({k: v["verdict"] for k, v in verdict.items()},
                          {"valid_pos": "MATCH", "valid_mut": "MATCH"})
         self.assertEqual((verdict["valid_mut"]["n_failed"],
                           verdict["valid_mut"]["all_failed_expected"]), (2, True))
-        verdict, _ = self.run_inv("v1-V1", lambda r: entries(r, line_shift=1))
+        verdict, _ = self.run_inv("v2b-V2b", lambda r: entries(r, line_shift=1))
         self.assertEqual(verdict["valid_mut"]["verdict"], "MISMATCH")
         for second in ({"class": "assertion"},
                        {"description": "Undefined Behavior: Reading from an uninitialized "
                                        "pointer of type `u8`"},
                        {"line": "71"}):
-            verdict, _ = self.run_inv("v1-V1", lambda r: entries(r, second=second))
+            verdict, _ = self.run_inv("v2b-V2b", lambda r: entries(r, second=second))
             self.assertEqual((verdict["valid_mut"]["verdict"],
                               verdict["valid_mut"]["all_failed_expected"]),
                              ("MISMATCH", False), second)
-        verdict, _ = self.run_inv("v1-V1", lambda r: entries(r, unsupported=True))
+        verdict, _ = self.run_inv("v2b-V2b", lambda r: entries(r, unsupported=True))
         self.assertEqual(verdict["valid_pos"]["verdict"], "FLAG_NOT_WORKING")
 
     def test_off_requires_verified(self):
-        verdict, _ = self.run_inv("v1-off", lambda r: [export_entry(h["harness"])
+        verdict, _ = self.run_inv("v2b-off", lambda r: [export_entry(h["harness"])
                                                        for h in r["harnesses"]])
         self.assertEqual({v["verdict"] for v in verdict.values()}, {"MATCH"})
-        verdict, _ = self.run_inv("v1-off", lambda r: [
+        verdict, _ = self.run_inv("v2b-off", lambda r: [
             export_entry(h["harness"], verdict="FAILURE",
                          failed=[prop("a.assertion.1", "assertion", "x")])
             for h in r["harnesses"]])
@@ -504,8 +521,8 @@ class DiscoverAndAggregateTests(unittest.TestCase):
         self.assertEqual(census.main(["discover", "--list", self.kani_list(), "--out", out]), 0)
         res = census.load_json(os.path.join(out, "discovery.json"))
         self.assertEqual((res["status"], res["smallsort"], res["all_harnesses"]),
-                         ("PASS", 247, 847))
-        self.assertEqual(sum(res["per_std_partition"].values()), 247)
+                         ("PASS", 255, 855))
+        self.assertEqual(sum(res["per_std_partition"].values()), 255)
         name = census.load_harnesses()[0]["harness"]
         self.assertEqual(census.main(["discover", "--list", self.kani_list(drop=name),
                                       "--out", out]), 1)
@@ -551,21 +568,21 @@ class DiscoverAndAggregateTests(unittest.TestCase):
         md = open(os.path.join(dst, "SUMMARY.md")).read()
         rows = list(csv.DictReader(open(os.path.join(dst, "ub-census.csv"))))
         census_rows = [r for r in rows if r["partition"] != "0"]
-        # Every config has all 247 names; missing ones are NOT_RUN from MISSING_ARTIFACT.
-        for config in ("U", "V0", "V1", "V2", "U2"):
+        # Every config has all 255 names; missing ones are NOT_RUN from MISSING_ARTIFACT.
+        for config in ("U", "V0", "V1", "V2b", "U2"):
             got = [r["harness"] for r in census_rows if r["config"] == config]
             self.assertEqual(sorted(got), sorted(names), config)
         v1 = {r["harness"]: r for r in census_rows if r["config"] == "V1"}
         self.assertEqual((v1[h3]["outcome"], v1[h3]["result_source"], v1[h3]["partition"],
                           v1[h3]["shard"], v1[h3]["invocation"]),
-                         ("NOT_RUN", "MISSING_ARTIFACT", "2", "1/2", "V1-p2s1"))
+                         ("NOT_RUN", "MISSING_ARTIFACT", "2", "1/3", "V1-p2s1"))
         self.assertEqual(len(rows) - len(census_rows), 1)
         # Columns: VERIFIED FAILED UNSUPPORTED FAILED_NO_CHECK TIMEOUT OOM_CAP OOM_OTHER CRASH
-        # NOT_RUN Excluded. V1: 1 timeout, 1 cap OOM, 245 not run. U: h1 excluded by identity.
+        # NOT_RUN Excluded. V1: 1 timeout, 1 cap OOM, 253 not run. U: h1 excluded by identity.
         # (OOM_GUARD sits between OOM_CAP and OOM_OTHER.)
-        self.assertIn("| V1 | v1 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 245 | 0 | 610.0 |", md)
-        self.assertIn("| U | pin | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 246 | 1 | 0.0 |", md)
-        self.assertIn("| V2 | v2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247 | 0 | 0.0 |", md)
+        self.assertIn("| V1 | v1 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 253 | 0 | 610.0 |", md)
+        self.assertIn("| U | pin | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 254 | 1 | 0.0 |", md)
+        self.assertIn("| V2b | v2b | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 255 | 0 | 0.0 |", md)
         self.assertIn("| A (baseline) | 0.0 | 50.0 | 0.0 | 0.0 |", md)
         self.assertIn("| V1 | 0.0 | 600.0 | 0.0 | 0.0 |", md)
         self.assertIn(f"V1 `{h1}` TIMEOUT 600 s", md)
@@ -573,10 +590,11 @@ class DiscoverAndAggregateTests(unittest.TestCase):
                           v1[h1]["identity_ok"]), ("2", "50", "true"))
 
 class CrossRunAggregateTests(unittest.TestCase):
-    """Attempt 2: U and U2 from this run, V0/V1/V2, controls and discovery from run 1."""
+    """Reuse across runs (as attempt 2 on 791b83df97, now with the N8 configs): U and U2 from
+    this run with the attempt-2 resources, V0/V1/V2b, the controls and the discovery from run 1."""
     RUN1, HEAD1 = 46909974898, "906c3338a436c290a76f393fc174476a06310174"
     TOOLS = {k: {"kani": "0.68.0", "rustc": f"1.102.0-nightly ({k})", "cbmc": "6.11.0"}
-             for k in ("pin", "v1", "v2", "u2")}
+             for k in ("pin", "v1", "v2b", "u2")}
 
     @classmethod
     def setUpClass(cls):
@@ -620,8 +638,12 @@ class CrossRunAggregateTests(unittest.TestCase):
                          str(job["partition"]), "--shard", str(job["shard"]), "--std", cls.std,
                          "--out", out])
             req = census.load_json(os.path.join(out, "request.json"))
+            # Attempt-2 resources: two CBMC at a time under a 6 GiB cap each.
+            req.update(jobs=2, rss_cap_kib=6291456, kani_args=[
+                "--jobs=2" if a == "--jobs=1" else a for a in req["kani_args"]])
+            census.write_json(os.path.join(out, "request.json"), req)
             cls.write_inv(os.path.join(this, "ub-census-" + job["id"], job["id"]), req)
-        for config in ("V0", "V1", "V2"):
+        for config in ("V0", "V1", "V2b"):
             for part in range(1, 5):
                 out = os.path.join(prep, f"{config}-{part}")
                 census.main(["prepare", "--config", config, "--partition", str(part),
@@ -632,7 +654,9 @@ class CrossRunAggregateTests(unittest.TestCase):
                     req.pop(key)
                 inv = f"{config}-p{part}"
                 req.update(schema="ch8-ub-census-request-v1", invocation=inv,
-                           rss_cap_kib=13631488, harnesses=[
+                           rss_cap_kib=13631488, kani_args=[
+                               "--jobs=2" if a == "--jobs=1" else a for a in req["kani_args"]],
+                           harnesses=[
                                {"harness": r["harness"], "kind": r["kind"]}
                                for r in census.partition_rows(rows, part, 4)])
                 cls.write_inv(os.path.join(reuse, "artifacts", "ub-census-" + inv, inv), req,
@@ -642,14 +666,14 @@ class CrossRunAggregateTests(unittest.TestCase):
         cls.write_inv(os.path.join(reuse, "artifacts", "ub-census-U-p1", "U-p1"),
                       dict(stray, invocation="U-p1"), old=True)
         # Controls of run 1, with the stored attempt-1 verdict ("exactly one" False).
-        ctl = os.path.join(reuse, "artifacts", "ub-census-controls-v1", "controls-v1")
-        census.main(["control", "--kani", "v1", "--std", cls.std, "--out", ctl])
-        for inv in ("v1-off", "v1-V1"):
+        ctl = os.path.join(reuse, "artifacts", "ub-census-controls-v2b", "controls-v2b")
+        census.main(["control", "--kani", "v2b", "--std", cls.std, "--out", ctl])
+        for inv in ("v2b-off", "v2b-V2b"):
             out = os.path.join(ctl, inv)
             req = census.load_json(os.path.join(out, "request.json"))
             cls.write_inv(out, req, old=True)
             entries = [export_entry(h["harness"]) for h in req["harnesses"]]
-            if inv == "v1-V1":
+            if inv == "v2b-V2b":
                 file = "/w/head/library/" + req["control_file"].split("library/", 1)[1]
                 line = str(req["read_lines"]["validity"])
                 failed = [prop(f"x::valid_char_stable_n09_body::<true>.safety_check.{n}",
@@ -673,9 +697,6 @@ class CrossRunAggregateTests(unittest.TestCase):
                                                     "outcome": "FAILED", "failed_location": ""}}
                 census.write_json(os.path.join(out, "summary.json"), summary)
             census.write_json(os.path.join(out, "export.json"), export_doc(req, entries))
-        for kani in ("pin", "v2", "u2"):
-            write(os.path.join(reuse, "artifacts", f"ub-census-controls-{kani}",
-                               f"controls-{kani}", "invocations.txt"), "")
         write(os.path.join(reuse, "artifacts", "ub-census-discover", "std-partitions.tsv"),
               "harness\tkind\tlist_index\tstd_partition\n" + "".join(
                   f"{r['harness']}\t{r['kind']}\t{i}\t"
@@ -683,13 +704,15 @@ class CrossRunAggregateTests(unittest.TestCase):
                   for i, r in enumerate(rows)))
         write(os.path.join(reuse, "artifacts", "ub-census-summary", "ub-census.csv"), "x\n")
         census.write_json(os.path.join(reuse, "run.json"), {
-            "id": cls.RUN1, "head_sha": cls.HEAD1, "head_branch": "ci/ch8-ub-census-20261202",
+            "id": cls.RUN1, "head_sha": cls.HEAD1, "head_branch": "ci/ch8-ub-census-20261206",
             "path": ".github/workflows/ch8-ub-census.yml", "conclusion": "failure",
             "status": "completed", "run_attempt": 1})
         # The attempt-2 request: U and U2 in this run, the rest from run 1.
         request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
         request["run"] = {"census_configs": ["U", "U2"], "controls": [], "discover": False}
-        request["reuse"] = [e for e in request["reuse"] if e["run_id"] == cls.RUN1]
+        request["reuse"] = [{"run_id": cls.RUN1, "head_sha": cls.HEAD1, "conclusion": "failure",
+                             "run_attempt": 1, "census_configs": ["V0", "V1", "V2b"],
+                             "controls": ["v2b"], "discover": True}]
         census.write_json(os.path.join(tree, "request.json"), request)
 
     def aggregate(self, mutate=None):
@@ -711,11 +734,11 @@ class CrossRunAggregateTests(unittest.TestCase):
         self.assertTrue(meta["cross_run_ok"])
         names = sorted(r["harness"] for r in census.load_harnesses())
         census_rows = [r for r in rows if r["partition"] != "0"]
-        for config, source, cap, shard in (("U", "run 99", "6291456", "/2"),
-                                           ("U2", "run 99", "6291456", "/2"),
+        for config, source, cap, shard in (("U", "run 99", "6291456", "/3"),
+                                           ("U2", "run 99", "6291456", "/3"),
                                            ("V0", "run 46909974898", "13631488", "1/1"),
                                            ("V1", "run 46909974898", "13631488", "1/1"),
-                                           ("V2", "run 46909974898", "13631488", "1/1")):
+                                           ("V2b", "run 46909974898", "13631488", "1/1")):
             sel = [r for r in census_rows if r["config"] == config]
             self.assertEqual(sorted(r["harness"] for r in sel), names, config)
             self.assertEqual({r["outcome"] for r in sel}, {"VERIFIED"}, config)
@@ -723,15 +746,15 @@ class CrossRunAggregateTests(unittest.TestCase):
                              {(source, cap, "2")}, config)
             self.assertTrue(all(r["shard"].endswith(shard) for r in sel), config)
             self.assertEqual({r["std_partition"] for r in sel}, {"2", "4"}, config)
-        self.assertEqual(meta["coverage"], {c: 247 for c in ("U", "V0", "V1", "V2", "U2")})
+        self.assertEqual(meta["coverage"], {c: 255 for c in ("U", "V0", "V1", "V2b", "U2")})
         self.assertEqual(meta["ignored"], ["run 46909974898: ub-census-U-p1/U-p1"])
-        self.assertIn("| U | run 99 | 8 | 2 | 6.0 | 2 | 1048576 |", md)
+        self.assertIn("| U | run 99 | 12 | 2 | 6.0 | 3 | 1048576 |", md)
         self.assertIn("| V1 | run 46909974898 | 4 | 2 | 13.0 | 1 | none |", md)
-        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247.0 |", md)
+        self.assertIn("| U | pin | 255 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 255.0 |", md)
         self.assertIn("## Cross-run identity\n\nOK:", md)
         self.assertIn(f"run 46909974898 (head {self.HEAD1})", md)
         # The control verdict is recomputed from run 1's export with the FIX3 criterion.
-        self.assertIn("| v1-V1 | run 46909974898 | ok | valid_mut | FAILED | MATCH | 2 | True | "
+        self.assertIn("| v2b-V2b | run 46909974898 | ok | valid_mut | FAILED | MATCH | 2 | True | "
                       "<true>.safety_check.21, <true>.safety_check.24 |", md)
 
     def test_identity_failures(self):
@@ -774,7 +797,7 @@ class CrossRunAggregateTests(unittest.TestCase):
             (edit_json(os.path.join(v1p2, "summary.json"), identity_ok=False,
                        problems=["kani_build HEAD x"]), "failed its own identity checks"),
             (edit_request("request.json", lambda d: d["reuse"][0]["census_configs"].remove(
-                "V2")), "neither run nor reused: V2"),
+                "V2b")), "neither run nor reused: V2b"),
         ]
         for mutate, needle in cases:
             rc, meta, _, md = self.aggregate(mutate)
@@ -794,8 +817,8 @@ class CrossRunAggregateTests(unittest.TestCase):
             census.write_json(os.path.join(tree, v1p2), doc)
         rc, meta, rows, md = self.aggregate(foreign_kani)
         self.assertEqual(rc, 1)
-        # Only V1-p2 (62 harnesses) is excluded; the other V1 partitions still count.
-        self.assertIn("| V1 | v1 | 185 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 62 | 185.0 |", md)
+        # Only V1-p2 (64 harnesses) is excluded; the other V1 partitions still count.
+        self.assertIn("| V1 | v1 | 191 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 64 | 191.0 |", md)
         self.assertEqual({r["identity_ok"] for r in rows if r["invocation"] == "V1-p2"},
                          {"false"})
 
@@ -806,9 +829,9 @@ class CrossRunAggregateTests(unittest.TestCase):
         rc, meta, rows, md = self.aggregate(foreign_run)
         self.assertEqual(rc, 1)
         # Everything taken from that run leaves the counts; this run's U and U2 stay.
-        self.assertIn("| V0 | pin | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247 | 0.0 |", md)
-        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 247.0 |", md)
-        self.assertIn("| v1-V1 | run 46909974898 | FAILED |", md)
+        self.assertIn("| V0 | pin | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 255 | 0.0 |", md)
+        self.assertIn("| U | pin | 255 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 255.0 |", md)
+        self.assertIn("| v2b-V2b | run 46909974898 | FAILED |", md)
 
 
 class GateTests(unittest.TestCase):
@@ -820,16 +843,19 @@ class GateTests(unittest.TestCase):
             for name in ("configs.json", "harnesses.tsv", "known-issues.json", "census.py",
                          "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh"):
                 shutil.copy(os.path.join(HERE, name), tmp)
+            os.makedirs(os.path.join(tmp, "previous"))
+            shutil.copy(os.path.join(HERE, census.PREVIOUS_LIST), os.path.join(tmp, "previous"))
             write(os.path.join(root, ".github", "workflows", "ch8-ub-census.yml"), "name: x\n")
-            names = os.listdir(tmp) + [census.WORKFLOW]
+            names = [n for n in os.listdir(tmp) if n != "previous"] + [census.WORKFLOW,
+                                                                        census.PREVIOUS_LIST]
             digests = {n: hashlib.sha256(open(os.path.join(tmp, n), "rb").read()).hexdigest()
                        for n in names}
             req = {"schema": "ch8-ub-census-run-request-v2", "branch": "ci/x", "go": True,
                    "attempt": 1, "inputs_sha256": digests,
                    "run": {"census_configs": ["U", "U2"], "controls": [], "discover": False},
                    "reuse": [{"run_id": 7, "head_sha": "a" * 40, "conclusion": "failure",
-                              "run_attempt": 1, "census_configs": ["V0", "V1", "V2"],
-                              "controls": ["pin", "v1", "v2", "u2"], "discover": True}]}
+                              "run_attempt": 1, "census_configs": ["V0", "V1", "V2b"],
+                              "controls": ["v2b"], "discover": True}]}
             census.write_json(os.path.join(tmp, "RUN-REQUEST.json"), req)
             old = census.HERE
             census.HERE = tmp
@@ -840,10 +866,11 @@ class GateTests(unittest.TestCase):
                 outputs = dict(line.split("=", 1) for line in
                                open(gh_out).read().splitlines())
                 matrix = json.loads(outputs["census_matrix"])["include"]
-                self.assertEqual(outputs["census_count"], "16")
+                self.assertEqual(outputs["census_count"], "24")
                 self.assertEqual({m["config"] for m in matrix}, {"U", "U2"})
                 self.assertEqual(sorted(m["id"] for m in matrix if m["config"] == "U"),
-                                 [f"U-p{p}s{s}" for p in range(1, 5) for s in (1, 2)])
+                                 [f"U-p{p}s{s}" for p in range(1, 5) for s in (1, 2, 3)])
+                self.assertEqual({m["prc"] for m in matrix}, {"no"})
                 self.assertEqual((outputs["controls"], outputs["controls_count"],
                                   outputs["discover"], outputs["reuse_runs"]),
                                  ("[]", "0", "false", "[7]"))
@@ -867,11 +894,11 @@ class GateTests(unittest.TestCase):
         configs = census.load_configs()
         good = {"run": {"census_configs": ["U", "U2"], "controls": [], "discover": False},
                 "reuse": [{"run_id": 7, "head_sha": "a" * 40, "conclusion": "failure",
-                           "run_attempt": 1, "census_configs": ["V0", "V1", "V2"],
-                           "controls": ["pin", "v1", "v2", "u2"], "discover": True}]}
+                           "run_attempt": 1, "census_configs": ["V0", "V1", "V2b"],
+                           "controls": ["v2b"], "discover": True}]}
         self.assertEqual(census.check_selection(good, configs), [])
         full = {"run": {"census_configs": list(configs["configs"]),
-                        "controls": ["pin", "v1", "v2", "u2"], "discover": True}, "reuse": []}
+                        "controls": ["v2b"], "discover": True}, "reuse": []}
         self.assertEqual(census.check_selection(full, configs), [])
 
         def broken(mutate):
@@ -883,10 +910,10 @@ class GateTests(unittest.TestCase):
             (lambda r: r.pop("reuse"), "reuse: missing"),
             (lambda r: r["run"].pop("controls"), "run: controls missing"),
             (lambda r: r["run"]["census_configs"].append("V1"), "V1 already taken"),
-            (lambda r: r["reuse"][0]["census_configs"].remove("V2"),
-             "census config neither run nor reused: V2"),
-            (lambda r: r["reuse"][0]["controls"].remove("u2"),
-             "control job neither run nor reused: u2"),
+            (lambda r: r["reuse"][0]["census_configs"].remove("V2b"),
+             "census config neither run nor reused: V2b"),
+            (lambda r: r["reuse"][0]["controls"].remove("v2b"),
+             "control job neither run nor reused: v2b"),
             (lambda r: r["run"].update(discover=True), "exactly one source"),
             (lambda r: r["reuse"][0].update(head_sha="906c3338a4"), "full commit id"),
             (lambda r: r["reuse"][0].update(run_id="7"), "not an integer"),
@@ -903,21 +930,22 @@ class GateTests(unittest.TestCase):
         for name, digest in req["inputs_sha256"].items():
             data = open(os.path.join(HERE, name), "rb").read()
             self.assertEqual(hashlib.sha256(data).hexdigest(), digest, name)
-        self.assertEqual(req["branch"], "ci/ch8-ub-census-20261202")
+        self.assertEqual(req["branch"], "ci/ch8-ub-census-20261206")
         self.assertEqual(census.check_selection(req, census.load_configs()), [])
-        self.assertEqual({k: v for k, v in req["run"].items() if k != "census_retry"},
-                         {"census_configs": [], "controls": [], "discover": False})
-        self.assertEqual([(e["run_id"], e["head_sha"], e["conclusion"], e["run_attempt"])
-                          for e in req["reuse"]],
-                         [(46909974898, "906c3338a436c290a76f393fc174476a06310174", "failure",
-                           1),
-                          (46932516397, "fc52e085d644053ccf6fc5f2df2949bd7fa93efc", "success",
-                           1)])
+        self.assertEqual({k: v for k, v in req["run"].items()
+                          if k not in ("census_subset", "pr_controls")},
+                         {"census_configs": ["V2b"], "controls": ["v2b"], "discover": True})
+        self.assertEqual(req["reuse"], [])
+        self.assertEqual(set(req["inputs_sha256"]),
+                         {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
+                          "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh",
+                          census.WORKFLOW, census.PREVIOUS_LIST})
 
 
 class RetryTests(unittest.TestCase):
-    """Attempt 3: rerun listed rows of run 2 (U, U2) with their own resources, aggregate them
-    over run 2 and the V0/V1/V2, controls and discovery of run 1."""
+    """Retry (as attempt 3 on 791b83df97, now with the N8 configs): rerun listed rows of run 2
+    (U, U2) with their own resources, aggregate them over run 2 and the V0/V1/V2b, controls and
+    discovery of run 1. The N8 request has no retry; this test writes its own."""
     RUN2, HEAD2 = 46932516397, "fc52e085d644053ccf6fc5f2df2949bd7fa93efc"
     RUN1, HEAD1, TOOLS = (CrossRunAggregateTests.RUN1, CrossRunAggregateTests.HEAD1,
                           CrossRunAggregateTests.TOOLS)
@@ -936,7 +964,7 @@ class RetryTests(unittest.TestCase):
         os.makedirs(run2)
         shutil.move(os.path.join(tree, "in"), os.path.join(run2, "artifacts"))
         census.write_json(os.path.join(run2, "run.json"), {
-            "id": cls.RUN2, "head_sha": cls.HEAD2, "head_branch": "ci/ch8-ub-census-20261202",
+            "id": cls.RUN2, "head_sha": cls.HEAD2, "head_branch": "ci/ch8-ub-census-20261206",
             "path": ".github/workflows/ch8-ub-census.yml", "conclusion": "success",
             "status": "completed", "run_attempt": 1})
         cls.lists = {"U": cls.names[:3], "U2": [cls.names[5], cls.names[100]]}
@@ -951,11 +979,21 @@ class RetryTests(unittest.TestCase):
                 w = csv.DictWriter(handle, fieldnames=list(rows[0]))
                 w.writeheader()
                 w.writerows(rows)
-        request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
-        request["run"]["census_retry"]["harnesses"] = cls.lists
-        request["run"]["census_retry"]["shard_size"] = 2
+        request = census.load_json(os.path.join(tree, "request.json"))
+        request["run"] = {"census_configs": [], "controls": [], "discover": False,
+                          "census_retry": {"base_run_id": cls.RUN2,
+                                           "outcomes": ["OOM_CAP", "OOM_GUARD", "TIMEOUT"],
+                                           "resources": {"jobs": 1, "rss_cap_kib": 13631488,
+                                                         "memguard_min_available_kib": 1048576},
+                                           "shard_size": 2, "harnesses": cls.lists}}
+        request["reuse"].append({"run_id": cls.RUN2, "head_sha": cls.HEAD2,
+                                 "conclusion": "success", "run_attempt": 1,
+                                 "census_configs": ["U", "U2"], "controls": [],
+                                 "discover": False})
         census.write_json(os.path.join(tree, "request.json"), request)
         cls.request = request
+        cls.request_path = os.path.join(cls.base, "request.json")
+        census.write_json(cls.request_path, request)
         prep = os.path.join(tree, "prep-retry")
         for job in census.retry_plan(request["run"]["census_retry"]):
             out = os.path.join(prep, job["id"])
@@ -983,54 +1021,36 @@ class RetryTests(unittest.TestCase):
 
     aggregate = CrossRunAggregateTests.aggregate
 
-    def test_committed_request_retry(self):
-        req = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
-        retry = req["run"]["census_retry"]
-        self.assertEqual((retry["base_run_id"], retry["outcomes"], retry["resources"],
-                          retry["shard_size"]),
-                         (self.RUN2, ["OOM_CAP", "OOM_GUARD", "TIMEOUT"],
-                          {"jobs": 1, "rss_cap_kib": 13631488,
-                           "memguard_min_available_kib": 1048576}, 6))
-        self.assertEqual({c: len(n) for c, n in retry["harnesses"].items()}, {"U": 24, "U2": 71})
-        for names in retry["harnesses"].values():
-            self.assertEqual(names, [n for n in self.names if n in set(names)])
-        self.assertEqual(req["run"]["census_configs"], [])
-        self.assertEqual([(e["run_id"], e["head_sha"], e["conclusion"], e["run_attempt"],
-                           e["census_configs"], e["controls"], e["discover"])
-                          for e in req["reuse"]],
-                         [(46909974898, "906c3338a436c290a76f393fc174476a06310174", "failure",
-                           1, ["V0", "V1", "V2"], ["pin", "v1", "v2", "u2"], True),
-                          (self.RUN2, self.HEAD2, "success", 1, ["U", "U2"], [], False)])
+    def test_retry_plan_and_gate(self):
+        retry = self.request["run"]["census_retry"]
         plan = census.retry_plan(retry)
-        self.assertEqual([j["id"] for j in plan],
-                         [f"U-r{k}" for k in range(1, 5)] + [f"U2-r{k}" for k in range(1, 13)])
-        self.assertLessEqual(max(len(j["harnesses"]) for j in plan), 6)
+        self.assertEqual([j["id"] for j in plan], ["U-r1", "U-r2", "U2-r1"])
+        self.assertLessEqual(max(len(j["harnesses"]) for j in plan), 2)
         for config, names in retry["harnesses"].items():
             got = [h for j in plan if j["config"] == config for h in j["harnesses"]]
             self.assertEqual(sorted(got), sorted(names))
-        outputs = census.gate_outputs(dict(req, go=True), census.load_configs(),
+        outputs = census.gate_outputs(dict(self.request, go=True), census.load_configs(),
                                       census.load_harnesses())
         matrix = json.loads(outputs["census_matrix"])["include"]
         self.assertEqual((outputs["census_count"], outputs["controls"], outputs["discover"],
                           outputs["reuse_runs"]),
-                         ("16", "[]", "false", "[46909974898, 46932516397]"))
+                         ("3", "[]", "false", "[46909974898, 46932516397]"))
         self.assertEqual({(m["mode"], m["partition"]) for m in matrix}, {("retry", 0)})
 
     def test_prepare_retry(self):
         out = os.path.join(self.base, "prep-one")
-        rc = census.main(["prepare", "--config", "U2", "--retry-shard", "3", "--request",
-                          os.path.join(HERE, "RUN-REQUEST.json"), "--std", self.std,
-                          "--out", out])
+        rc = census.main(["prepare", "--config", "U", "--retry-shard", "2", "--request",
+                          self.request_path, "--std", self.std, "--out", out])
         self.assertEqual(rc, 0)
         req = census.load_json(os.path.join(out, "request.json"))
-        job = [j for j in census.retry_plan(census.load_json(os.path.join(
-            HERE, "RUN-REQUEST.json"))["run"]["census_retry"]) if j["id"] == "U2-r3"][0]
+        job = [j for j in census.retry_plan(self.request["run"]["census_retry"])
+               if j["id"] == "U-r2"][0]
         self.assertEqual((req["invocation"], req["shard"], req["shards"], req["jobs"],
                           req["rss_cap_kib"], req["memguard_min_available_kib"]),
-                         ("U2-r3", 3, 12, 1, 13631488, 1048576))
+                         ("U-r2", 2, 2, 1, 13631488, 1048576))
         self.assertEqual(req["retry"], {"base_run_id": self.RUN2,
                                         "outcomes": ["OOM_CAP", "OOM_GUARD", "TIMEOUT"],
-                                        "shard_size": 6})
+                                        "shard_size": 2})
         self.assertEqual([h["harness"] for h in req["harnesses"]], job["harnesses"])
         positions = census.census_positions(census.load_harnesses(), 4)
         self.assertEqual([h["partition"] for h in req["harnesses"]],
@@ -1040,18 +1060,23 @@ class RetryTests(unittest.TestCase):
         self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "--harness"],
                          job["harnesses"])
         self.assertEqual(args[args.index("--harness-timeout") + 1], "600s")
-        self.assertEqual(open(os.path.join(out, "kani-version.toml")).read(),
+        self.assertFalse(os.path.exists(os.path.join(out, "kani-version.toml")))  # U: the pin
+        out2 = os.path.join(self.base, "prep-two")
+        self.assertEqual(census.main(["prepare", "--config", "U2", "--retry-shard", "1",
+                                      "--request", self.request_path, "--std", self.std,
+                                      "--out", out2]), 0)
+        self.assertEqual(open(os.path.join(out2, "kani-version.toml")).read(),
                          '[kani]\ncommit = "b66a0ebef349d092f381c4f5a1048c6e3641e242"\n')
-        self.assertEqual(census.main(["prepare", "--config", "U2", "--retry-shard", "13",
-                                      "--request", os.path.join(HERE, "RUN-REQUEST.json"),
+        self.assertEqual(census.main(["prepare", "--config", "U2", "--retry-shard", "2",
+                                      "--request", self.request_path,
                                       "--std", self.std, "--out", out]), 2)
         self.assertEqual(census.main(["prepare", "--config", "V1", "--retry-shard", "1",
-                                      "--request", os.path.join(HERE, "RUN-REQUEST.json"),
+                                      "--request", self.request_path,
                                       "--std", self.std, "--out", out]), 2)
 
     def test_retry_request_checks(self):
         configs = census.load_configs()
-        good = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        good = self.request
         self.assertEqual(census.check_selection(good, configs), [])
 
         def broken(mutate):
@@ -1089,9 +1114,9 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(rc, 0, meta["identity_problems"])
         self.assertTrue(meta["cross_run_ok"])
         self.assertEqual(meta["retry"]["replaced"], {"U": 3, "U2": 2})
-        self.assertEqual(meta["coverage"], {c: 247 for c in ("U", "V0", "V1", "V2", "U2")})
+        self.assertEqual(meta["coverage"], {c: 255 for c in ("U", "V0", "V1", "V2b", "U2")})
         census_rows = [r for r in rows if r["partition"] != "0"]
-        for config in ("U", "U2", "V0", "V1", "V2"):
+        for config in ("U", "U2", "V0", "V1", "V2b"):
             sel = [r for r in census_rows if r["config"] == config]
             self.assertEqual(sorted(r["harness"] for r in sel), self.names, config)
             self.assertEqual({r["identity_ok"] for r in sel}, {"true"}, config)
@@ -1111,7 +1136,7 @@ class RetryTests(unittest.TestCase):
                   and r["harness"] not in self.lists[r["config"]]]
         self.assertEqual({(r["source"], r["prev_outcome"]) for r in others},
                          {(f"run {self.RUN2}", "")})
-        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", md)
+        self.assertIn("| U | pin | 255 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", md)
         self.assertIn("| U retry | run 99 | 2 | 1 | 13.0 | 2 (retry) | 1048576 |", md)
         self.assertIn("## Retried rows", md)
         self.assertIn("| OOM_CAP | 2 / 6.0 | 6.0 | 61.0 | VERIFIED | 8.6 | 1.0 |", md)
@@ -1140,8 +1165,8 @@ class RetryTests(unittest.TestCase):
                           both[f"run {self.RUN2}"]["identity_ok"]), ("VERIFIED", "true"))
         self.assertEqual(both["run 99"]["identity_ok"], "false")
         self.assertTrue(both["run 99"]["retry_status"].startswith("excluded: retry: U "))
-        # 244 VERIFIED + lists[0] made VERIFIED in the base + lists[1], lists[2] replaced.
-        self.assertIn("| U | pin | 247 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", md)
+        # 252 VERIFIED + lists[0] made VERIFIED in the base + lists[1], lists[2] replaced.
+        self.assertIn("| U | pin | 255 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", md)
 
         def wrong_cap(tree):
             path = os.path.join(tree, "in", "ub-census-U-r1", "U-r1", "request.json")
@@ -1161,7 +1186,7 @@ class RetryTests(unittest.TestCase):
             self.assertEqual((both["run 99"]["identity_ok"], both["run 99"]["retry_status"]),
                              ("false", "excluded: invocation U-r1 failed its identity checks"))
         self.assertIn("retry: no counted result for U", md)
-        self.assertIn("| U | pin | 245 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 |", md)
+        self.assertIn("| U | pin | 253 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 |", md)
 
         def not_run(tree):
             # A retry job that measured nothing for one harness (compile failure, cut step,
@@ -1187,7 +1212,7 @@ class RetryTests(unittest.TestCase):
                          (f"run {self.RUN2}", "OOM", "CENSUS_RSS_CAP", "", "", "true"))
         self.assertIn(f"retry: U {listed} has no result in U-r1 (NOT_RUN: no export.json "
                       f"(compile or job failure)); its run {self.RUN2} row stays", md)
-        self.assertIn("| U | pin | 246 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |", md)
+        self.assertIn("| U | pin | 254 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |", md)
         # result_source NONE alone also means no result.
         self.assertFalse(census.retry_has_result({"outcome": "TIMEOUT", "result_source": "NONE"}))
         self.assertTrue(census.retry_has_result({"outcome": "OOM", "result_source": "EXPORT_JSON"}))
@@ -1713,27 +1738,30 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertEqual(steps["Upload summary"]["if"], "always()")
 
     def test_prepare_step_runs_both_modes(self):
-        """The prepare step's if/else, with the matrix entries the gate writes, prepares the
-        invocation the matrix id names, in census and in retry mode."""
+        """The prepare step's if/elif/else, with the matrix entries the gate writes for the
+        committed request, prepares the invocation the matrix id names, in census and in subset
+        mode; the pr752 control step prepares <config>-prc with RUSTFLAGS on the host jobs."""
         import yaml
         with open(os.path.join(os.path.dirname(HERE), ".github", "workflows",
                                "ch8-ub-census.yml")) as handle:
             wf = yaml.safe_load(handle)
-        step = {st["name"]: st for st in wf["jobs"]["census"]["steps"]}["Prepare the invocation"]
-        script = step["run"]
+        steps = {st["name"]: st for st in wf["jobs"]["census"]["steps"]}
+        script = steps["Prepare the invocation"]["run"]
         block = script[script.index("if [[ "):script.index("\nfi\n") + 4]
+        prc_step = steps["Run the pr752 controls under kani_smallsort_controls (Kani already "
+                         "built)"]
+        self.assertEqual(prc_step["if"], "matrix.prc == 'yes'")
+        prc_block = prc_step["run"].split("\ncp ")[0]
         configs, rows = census.load_configs(), census.load_harnesses()
         request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
-        retry_matrix = json.loads(census.gate_outputs(request, configs, rows)
-                                  ["census_matrix"])["include"]
-        old = dict(request, run={"census_configs": ["U"], "controls": [], "discover": False})
-        census_matrix = json.loads(census.gate_outputs(old, configs, rows)
-                                   ["census_matrix"])["include"]
+        matrix = json.loads(census.gate_outputs(request, configs, rows)
+                            ["census_matrix"])["include"]
+        by_id = {m["id"]: m for m in matrix}
         base = tempfile.mkdtemp()
         try:
             fake_std(os.path.join(base, "head"))
             os.symlink(os.path.dirname(HERE), os.path.join(base, "ctl"))
-            for entry in (retry_matrix[6], census_matrix[0]):
+            for entry in (by_id["U2-s1"], by_id["V2b-p1s1"]):
                 text = block
                 for key, value in entry.items():
                     text = text.replace("${{ matrix.%s }}" % key, str(value))
@@ -1743,8 +1771,26 @@ class WorkflowSelectionTests(unittest.TestCase):
                                env=dict(os.environ, out=out), capture_output=True)
                 req = census.load_json(os.path.join(out, "request.json"))
                 self.assertEqual(req["invocation"], entry["id"])
-                self.assertEqual(req["jobs"], 1 if entry["mode"] == "retry" else 2)
-            self.assertEqual(retry_matrix[6]["id"], "U2-r3")
+                self.assertEqual((req["jobs"], req["rss_cap_kib"]), (1, 13631488))
+                self.assertEqual("subset" in req, entry["mode"] == "subset")
+            for host in ("U-s2", "V2b-p4s3"):
+                entry = by_id[host]
+                self.assertEqual(entry["prc"], "yes")
+                text = prc_block
+                for key, value in entry.items():
+                    text = text.replace("${{ matrix.%s }}" % key, str(value))
+                text = text.replace("$RUNNER_TEMP", base)
+                self.assertNotIn("${{", text)
+                subprocess.run(["bash", "-euo", "pipefail", "-c", text], cwd=base, check=True,
+                               capture_output=True)
+                req = census.load_json(os.path.join(base, "census", f"{entry['config']}-prc",
+                                                    "request.json"))
+                self.assertEqual((req["kind"], req["rustflags"], req["partition"],
+                                  req["std_commit"]),
+                                 ("prcontrol", "--cfg kani_smallsort_controls", 0,
+                                  configs["std"]["census_commit"]))
+            self.assertEqual(sorted(m["id"] for m in matrix if m["prc"] == "yes"),
+                             ["U-s2", "U2-s2", "V0-s2", "V1-s2", "V2b-p4s3"])
         finally:
             shutil.rmtree(base)
 
@@ -1794,6 +1840,690 @@ class Fix2Tests(unittest.TestCase):
         self.assertIn("- aggregate: U-p2: summary.json without results.csv", md)
         self.assertIn("U-p3/results.csv has no summary.json", md)
         self.assertIn("two CBMC processes together", md)
+
+
+P_N8 = "slice::sort::shared::smallsort::verify::"
+
+
+def committed_request():
+    return census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+
+
+class SubsetTests(unittest.TestCase):
+    """N8 head: U, V0, V1 and U2 run only the changed harnesses and the anchors."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.std = fake_std(os.path.join(self.tmp, "std"))
+        self.configs, self.rows = census.load_configs(), census.load_harnesses()
+        self.request = committed_request()
+        self.request_path = os.path.join(self.tmp, "request.json")
+        census.write_json(self.request_path, self.request)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_committed_subset(self):
+        sub = self.request["run"]["census_subset"]
+        self.assertEqual(sub["configs"], ["U", "V0", "V1", "U2"])
+        self.assertEqual((len(sub["affected"]), len(sub["anchors"]), sub["shard_size"]),
+                         (11, 5, 8))
+        previous = {r["harness"] for r in census.load_previous(self.configs)}
+        new = {r["harness"] for r in self.rows} - previous
+        self.assertEqual(len(new), 8)
+        self.assertTrue(new <= set(sub["affected"]))
+        # The other three affected harnesses are the earlier insert_tail Checks.
+        self.assertEqual(sorted(set(sub["affected"]) - new), [
+            P_N8 + "helper_contracts::insert_tail_safety_u64_tail1_to4_backing5",
+            P_N8 + "insert_tail_contracts::insert_tail_safety_u64_backing17_tail1_to7",
+            P_N8 + "insert_tail_contracts::insert_tail_safety_u64_backing17_tail8_to15"])
+        self.assertTrue(set(sub["anchors"]) <= previous)
+        plan = census.subset_plan(sub, self.rows)
+        self.assertEqual([j["id"] for j in plan],
+                         [f"{c}-s{k}" for c in ("U", "V0", "V1", "U2") for k in (1, 2)])
+        self.assertEqual({len(j["harnesses"]) for j in plan}, {8})
+        for config in sub["configs"]:
+            got = [h for j in plan if j["config"] == config for h in j["harnesses"]]
+            self.assertEqual(sorted(got), sorted(sub["affected"] + sub["anchors"]))
+        self.assertEqual(self.request["run"]["pr_controls"],
+                         {"configs": ["U", "V0", "V1", "V2b", "U2"]})
+        self.assertEqual(self.request["go"], False)
+
+    def test_prepare_subset(self):
+        out = os.path.join(self.tmp, "U2-s2")
+        self.assertEqual(census.main(["prepare", "--config", "U2", "--subset-shard", "2",
+                                      "--request", self.request_path, "--std", self.std,
+                                      "--out", out]), 0)
+        req = census.load_json(os.path.join(out, "request.json"))
+        job = [j for j in census.subset_plan(self.request["run"]["census_subset"], self.rows)
+               if j["id"] == "U2-s2"][0]
+        self.assertEqual([h["harness"] for h in req["harnesses"]], job["harnesses"])
+        positions = census.census_positions(self.rows, 4)
+        roles = census.subset_roles(self.request["run"]["census_subset"])
+        for h in req["harnesses"]:
+            self.assertEqual((h["partition"], h["role"]), (positions[h["harness"]][0],
+                                                           roles[h["harness"]]))
+        self.assertEqual((req["partition"], req["shard"], req["shards"], req["jobs"],
+                          req["rss_cap_kib"], req["memguard_min_available_kib"]),
+                         (None, 2, 2, 1, 13631488, 1048576))
+        self.assertEqual(open(os.path.join(out, "kani-version.toml")).read(),
+                         '[kani]\ncommit = "b66a0ebef349d092f381c4f5a1048c6e3641e242"\n')
+        for bad in (["--config", "U2", "--subset-shard", "3"],
+                    ["--config", "V2b", "--subset-shard", "1"]):
+            self.assertEqual(census.main(["prepare", *bad, "--request", self.request_path,
+                                          "--std", self.std, "--out", out]), 2)
+
+    def test_prepare_pr_controls(self):
+        out = os.path.join(self.tmp, "U-prc")
+        self.assertEqual(census.main(["prepare", "--config", "U", "--pr-controls", "--request",
+                                      self.request_path, "--std", self.std, "--out", out]), 0)
+        req = census.load_json(os.path.join(out, "request.json"))
+        self.assertEqual((req["kind"], req["invocation"], req["partition"], req["rustflags"],
+                          req["flags"]),
+                         ("prcontrol", "U-prc", 0, "--cfg kani_smallsort_controls",
+                          ["-Z", "uninit-checks"]))
+        self.assertEqual([h["harness"].split("::")[-1] for h in req["harnesses"]],
+                         ["rejects_insert_tail_equal_begin_u64", "n8_fallback_corrupt_low_bit"])
+        self.assertEqual(open(os.path.join(out, "env.sh")).read(), "")
+        no = dict(self.request, run=dict(self.request["run"], pr_controls={"configs": ["V1"]}))
+        census.write_json(self.request_path, no)
+        self.assertEqual(census.main(["prepare", "--config", "U", "--pr-controls", "--request",
+                                      self.request_path, "--std", self.std, "--out", out]), 2)
+
+    def test_pr_control_expectations_match_the_source(self):
+        """The expected lines name the replaced requires of insert_tail and the multiplicity
+        assertion of the corruption control at ba127f03ae."""
+        repo = os.path.dirname(HERE)
+        std = self.configs["std"]["census_commit"]
+        try:
+            show = lambda path: subprocess.run(  # noqa: E731
+                ["git", "-C", repo, "show", f"{std}:library/{path}"], check=True,
+                capture_output=True, text=True).stdout.splitlines()
+            smallsort = show("core/src/slice/sort/shared/smallsort.rs")
+            n8 = show("core/src/slice/sort/shared/smallsort/verify/fallback_n8.rs")
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("census commit not available")
+        rejects, corrupt = self.configs["pr_controls"]["harnesses"]
+        low, high = rejects["expected"]["lines"]
+        self.assertEqual(smallsort[low - 1], "#[safety::requires(")
+        self.assertEqual(smallsort[low].strip(), "begin < tail")
+        self.assertTrue(smallsort[high - 1].startswith("unsafe fn insert_tail<"))
+        line = corrupt["expected"]["lines"][0]
+        self.assertIn('"N8_FALLBACK_FULL_MULTIPLICITY"', n8[line - 1])
+        self.assertIn("#[cfg(kani_smallsort_controls)]", n8[n8.index(
+            "fn n8_fallback_corrupt_low_bit() {") - 4])
+
+    def test_subset_checks(self):
+        good = self.request
+        self.assertEqual(census.check_selection(good, self.configs), [])
+
+        def broken(mutate):
+            req = json.loads(json.dumps(good))
+            mutate(req["run"]["census_subset"], req)
+            return census.check_selection(req, self.configs)
+        new_leaf = P_N8 + "fallback_n8::n8_leaf_r3_check"
+        cases = [
+            (lambda s, q: s["affected"].remove(new_leaf), "new on this head must be affected"),
+            (lambda s, q: s["anchors"].append(new_leaf), "affected and anchor at once"),
+            (lambda s, q: s["anchors"].append(P_N8 + "x::y"), "outside harnesses.tsv"),
+            (lambda s, q: s["configs"].append("W"), "unknown configs"),
+            (lambda s, q: s.update(shard_size=0), "shard_size must be"),
+            (lambda s, q: s.pop("anchors"), "anchors missing"),
+            (lambda s, q: s.update(anchors=[]), "anchors must be a non-empty list"),
+            (lambda s, q: s["affected"].append(s["affected"][0]), "affected lists an entry"),
+            (lambda s, q: q["run"]["census_configs"].append("U"), "U already taken"),
+            (lambda s, q: s["configs"].remove("V0"), "neither run nor reused: V0"),
+            (lambda s, q: q["run"]["pr_controls"]["configs"].append("W"),
+             "run no census or subset job"),
+            (lambda s, q: q["run"]["pr_controls"].update(configs=[]), "non-empty list"),
+        ]
+        for mutate, needle in cases:
+            problems = broken(mutate)
+            self.assertTrue(any(needle in p for p in problems), (needle, problems))
+        # An anchor must have a row on the previous head.
+        req = json.loads(json.dumps(good))
+        req["run"]["census_subset"]["affected"].remove(new_leaf)
+        req["run"]["census_subset"]["anchors"].append(new_leaf)
+        problems = census.check_selection(req, self.configs)
+        self.assertTrue(any("anchors without a previous row" in p for p in problems), problems)
+
+
+class PrControlTests(unittest.TestCase):
+    """Verdicts of the pr752 controls from their export."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        std = fake_std(os.path.join(self.tmp, "std"))
+        path = os.path.join(self.tmp, "request.json")
+        census.write_json(path, committed_request())
+        self.out = os.path.join(self.tmp, "V2b-prc")
+        census.main(["prepare", "--config", "V2b", "--pr-controls", "--request", path,
+                     "--std", std, "--out", self.out])
+        self.req = census.load_json(os.path.join(self.out, "request.json"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_entries(self, rejects, corrupt):
+        req = self.req
+        names = [h["harness"] for h in req["harnesses"]]
+        entries = [export_entry(names[0], **rejects), export_entry(names[1], **corrupt)]
+        census.write_json(os.path.join(self.out, "export.json"), export_doc(req, entries))
+        census.write_json(os.path.join(self.out, "kani.json"),
+                          {"head": req["kani"]["commit"], "tree": req["kani"]["tree"]})
+        census.write_json(os.path.join(self.out, "std.json"),
+                          {"head": req["std_commit"], "tree": req["std_tree"]})
+        self.assertEqual(census.main(["collect", "--out", self.out]), 0)
+        summary = census.load_json(os.path.join(self.out, "summary.json"))
+        rows = list(csv.DictReader(open(os.path.join(self.out, "results.csv"))))
+        self.assertEqual({r["partition"] for r in rows}, {"0"})
+        self.assertEqual({r["role"] for r in rows}, {"pr-control"})
+        return {k: v["verdict"] for k, v in summary["pr_control"].items()}, summary
+
+    def test_verdicts(self):
+        ss = "/w/head/library/core/src/slice/sort/shared/smallsort.rs"
+        n8 = "/w/head/library/core/src/slice/sort/shared/smallsort/verify/fallback_n8.rs"
+        req_fail = prop("insert_tail::{closure#2}.precondition.1", "precondition",
+                        "begin < tail && insert_tail_contract_len(begin, tail) > 1 && x",
+                        file=ss, line="668")
+        mult = prop("n8_fallback_corrupt_low_bit.assertion.9", "assertion",
+                    "N8_FALLBACK_FULL_MULTIPLICITY", file=n8, line="397")
+        uns = prop("u.unsupported_construct.1", "unsupported_construct", "x")
+        ub = prop("ptr::read::<u64>.safety_check.1", "safety_check",
+                  "Undefined Behavior: Reading from an uninitialized pointer of type `u64`",
+                  file="/w/head/library/core/src/ptr/mod.rs", line="1801")
+        fail = lambda *f: {"verdict": "FAILURE", "failed": list(f)}  # noqa: E731
+        verdicts, summary = self.run_entries(fail(req_fail), fail(mult))
+        self.assertEqual(verdicts, {"rejects_insert_tail_equal_begin_u64": "MATCH",
+                                    "n8_fallback_corrupt_low_bit": "MATCH"})
+        self.assertEqual(summary["rustflags"], "--cfg kani_smallsort_controls")
+        verdicts, summary = self.run_entries(fail(req_fail, uns), fail(mult, ub))
+        self.assertEqual(verdicts, {"rejects_insert_tail_equal_begin_u64": "MATCH",
+                                    "n8_fallback_corrupt_low_bit": "MISMATCH"})
+        v = summary["pr_control"]["n8_fallback_corrupt_low_bit"]
+        self.assertEqual((v["n_expected"], v["n_unsupported"], len(v["unexpected"])), (1, 0, 1))
+        self.assertEqual(summary["pr_control"]["rejects_insert_tail_equal_begin_u64"]
+                         ["n_unsupported"], 1)
+        verdicts, _ = self.run_entries(fail(uns), {})
+        self.assertEqual(verdicts, {"rejects_insert_tail_equal_begin_u64": "FLAG_NOT_WORKING",
+                                    "n8_fallback_corrupt_low_bit": "MISMATCH"})
+        verdicts, _ = self.run_entries(fail(dict(req_fail, line="620")),
+                                       fail(dict(mult, description="N8_FALLBACK_X")))
+        self.assertEqual(set(verdicts.values()), {"MISMATCH"})
+        verdicts, _ = self.run_entries({"kind": "TIMEOUT"}, fail(mult))
+        self.assertEqual(verdicts["rejects_insert_tail_equal_begin_u64"], "TIMEOUT")
+
+
+class RustflagsGuardTests(unittest.TestCase):
+    """run-invocation.sh sets RUSTFLAGS only for an invocation that asks for it, and only after
+    an earlier invocation of the job built the same Kani."""
+
+    def run_prc(self, built_commit):
+        tmp = tempfile.mkdtemp()
+        try:
+            std = fake_std(os.path.join(tmp, "std"))
+            write(os.path.join(std, "scripts", "run-kani.sh"), textwrap.dedent("""\
+                #!/usr/bin/env bash
+                env | grep -E '^RUSTFLAGS' > "$FAKE_ENV"
+                for _ in $(seq 100); do [[ -s "$FAKE_TSV" ]] && break; sleep 0.1; done
+                exit 0
+                """), 0o755)
+            if built_commit:
+                kb = os.path.join(std, "kani_build")
+                subprocess.run(["git", "init", "-q", kb], check=True)
+                subprocess.run(["git", "-C", kb, "-c", "user.name=t", "-c", "user.email=t@t",
+                                "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+                write(os.path.join(kb, "target", "kani", "bin", "kani-driver"), "#!/bin/sh\n",
+                      0o755)
+            shim = os.path.join(tmp, "shim")
+            write(os.path.join(shim, "cbmc"), "#!/bin/sh\nexit 0\n", 0o755)
+            path = os.path.join(tmp, "request.json")
+            census.write_json(path, committed_request())
+            out = os.path.join(tmp, "U-prc")
+            census.main(["prepare", "--config", "U", "--pr-controls", "--request", path,
+                         "--std", std, "--out", out])
+            if built_commit:
+                req = census.load_json(os.path.join(out, "request.json"))
+                head = subprocess.run(["git", "-C", os.path.join(std, "kani_build"), "rev-parse",
+                                       "HEAD"], capture_output=True, text=True).stdout.strip()
+                req["kani"]["commit"] = head if built_commit == "same" else "0" * 40
+                census.write_json(os.path.join(out, "request.json"), req)
+            env = dict(os.environ, PATH=f"{shim}:/usr/bin:/bin", RUSTFLAGS="--cfg stray",
+                       FAKE_ENV=os.path.join(tmp, "env"),
+                       FAKE_TSV=os.path.join(out, "memavailable.tsv"))
+            proc = subprocess.run(["bash", os.path.join(HERE, "run-invocation.sh"), std, out],
+                                  env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            seen = open(os.path.join(tmp, "env")).read() if os.path.exists(
+                os.path.join(tmp, "env")) else None
+            return open(os.path.join(out, "run-kani.exit")).read().strip(), seen, proc.stderr
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_guard(self):
+        status, seen, err = self.run_prc(None)
+        self.assertEqual((status, seen), ("no-prior-kani-build", None))
+        self.assertIn("needs Kani", err)
+        status, seen, _ = self.run_prc("other")
+        self.assertEqual((status, seen), ("no-prior-kani-build", None))
+        status, seen, _ = self.run_prc("same")
+        self.assertEqual((status, seen.strip()), ("0", "RUSTFLAGS=--cfg kani_smallsort_controls"))
+
+
+class SubsetAggregateTests(unittest.TestCase):
+    """The aggregate of an N8 run: V2b on all harnesses, the subset configs on their list, and
+    the pr752 controls beside the census rows."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = tempfile.mkdtemp()
+        cls.std = fake_std(os.path.join(cls.base, "std"))
+        cls.request = committed_request()
+        cls.request_path = os.path.join(cls.base, "request.json")
+        census.write_json(cls.request_path, cls.request)
+        configs, rows = census.load_configs(), census.load_harnesses()
+        tree = os.path.join(cls.base, "tree")
+        this = os.path.join(tree, "in")
+        prep = os.path.join(tree, "prep")
+        matrix = json.loads(census.gate_outputs(cls.request, configs, rows)
+                            ["census_matrix"])["include"]
+        for m in matrix:
+            out = os.path.join(prep, m["id"])
+            args = ["prepare", "--config", m["config"], "--std", cls.std, "--out", out]
+            args += (["--subset-shard", str(m["shard"]), "--request", cls.request_path]
+                     if m["mode"] == "subset" else ["--partition", str(m["partition"]),
+                                                    "--shard", str(m["shard"])])
+            assert census.main(args) == 0
+            req = census.load_json(os.path.join(out, "request.json"))
+            CrossRunAggregateTests.write_inv(os.path.join(this, "ub-census-" + m["id"], m["id"]),
+                                             req)
+            # collect writes each harness's partition and role.
+            path = os.path.join(this, "ub-census-" + m["id"], m["id"], "results.csv")
+            items = {h["harness"]: h for h in req["harnesses"]}
+            rows_ = list(csv.DictReader(open(path)))
+            for r in rows_:
+                r.update(partition=str(items[r["harness"]].get("partition", req["partition"])),
+                         role=items[r["harness"]].get("role", ""))
+            with open(path, "w", newline="") as handle:
+                w = csv.DictWriter(handle, fieldnames=list(rows_[0]))
+                w.writeheader()
+                w.writerows(rows_)
+            if m["prc"] == "yes":
+                pout = os.path.join(prep, m["config"] + "-prc")
+                assert census.main(["prepare", "--config", m["config"], "--pr-controls",
+                                    "--request", cls.request_path, "--std", cls.std,
+                                    "--out", pout]) == 0
+                preq = census.load_json(os.path.join(pout, "request.json"))
+                dst = os.path.join(this, "ub-census-" + m["id"], m["config"] + "-prc")
+                CrossRunAggregateTests.write_inv(dst, preq)
+                summary = census.load_json(os.path.join(dst, "summary.json"))
+                summary["pr_control"] = {h["harness"].split("::")[-1]: {
+                    "harness": h["harness"], "outcome": "FAILED", "verdict": "MATCH",
+                    "n_failed": 1, "n_expected": 1, "n_unsupported": 0, "failed_ids": ["x"],
+                    "unexpected": [], "failed_id": "x", "failed_location": ""}
+                    for h in preq["harnesses"]}
+                census.write_json(os.path.join(dst, "summary.json"), summary)
+        ctl = os.path.join(this, "ub-census-controls-v2b", "controls-v2b")
+        census.main(["control", "--kani", "v2b", "--std", cls.std, "--out", ctl])
+        for inv in ("v2b-off", "v2b-V2b"):
+            req = census.load_json(os.path.join(ctl, inv, "request.json"))
+            CrossRunAggregateTests.write_inv(os.path.join(ctl, inv), req)
+        write(os.path.join(this, "ub-census-discover", "std-partitions.tsv"),
+              "harness\tkind\tlist_index\tstd_partition\n" + "".join(
+                  f"{r['harness']}\t{r['kind']}\t{i}\t"
+                  f"{2 if r['kind'] == 'standard-harnesses' else 4}\n"
+                  for i, r in enumerate(rows)))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base)
+
+    def aggregate(self, mutate=None):
+        tree = os.path.join(self.base, f"t{time.monotonic_ns()}")
+        shutil.copytree(os.path.join(self.base, "tree"), tree)
+        if mutate:
+            mutate(tree)
+        dst = os.path.join(tree, "sum")
+        rc = census.main(["aggregate", "--input", os.path.join(tree, "in"), "--request",
+                          self.request_path, "--run-id", "99", "--out", dst])
+        meta = census.load_json(os.path.join(dst, "aggregate.json"))
+        rows = list(csv.DictReader(open(os.path.join(dst, "ub-census.csv"))))
+        return rc, meta, rows, open(os.path.join(dst, "SUMMARY.md")).read(), dst
+
+    def test_subset_run(self):
+        rc, meta, rows, md, _ = self.aggregate()
+        self.assertEqual(rc, 0, meta["identity_problems"])
+        self.assertEqual(meta["coverage"], {"U": 16, "V0": 16, "V1": 16, "V2b": 255, "U2": 16})
+        census_rows = [r for r in rows if r["partition"] != "0"]
+        self.assertEqual({c: sum(r["config"] == c for r in census_rows)
+                          for c in ("U", "V0", "V1", "V2b", "U2")},
+                         {"U": 16, "V0": 16, "V1": 16, "V2b": 255, "U2": 16})
+        self.assertEqual({r["outcome"] for r in census_rows}, {"VERIFIED"})
+        self.assertEqual({r["role"] for r in census_rows if r["config"] == "U"},
+                         {"affected", "anchor"})
+        self.assertEqual({r["role"] for r in census_rows if r["config"] == "V2b"}, {""})
+        prc = [r for r in rows if r["invocation"].endswith("-prc")]
+        self.assertEqual(len(prc), 10)
+        self.assertIn("| U | pin | 16 | 0 |", md)
+        self.assertIn("| U | run 99 | 2 | 1 | 13.0 | 2 (subset) | 1048576 |", md)
+        self.assertIn("Harnesses requested per config (of 255): U 16, U2 16, V0 16, V1 16, "
+                      "V2b 255", md)
+        self.assertIn("## pr752 controls under kani_smallsort_controls", md)
+        self.assertIn("| V2b-prc | ok | rejects_insert_tail_equal_begin_u64 | FAILED | MATCH |", md)
+        self.assertIn("subset U, V0, V1, U2; pr752 controls U, V0, V1, V2b, U2", md)
+
+    def test_subset_problems(self):
+        u2s1 = os.path.join("in", "ub-census-U2-s1", "U2-s1")
+
+        def missing(tree):
+            shutil.rmtree(os.path.join(tree, "in", "ub-census-U2-s1"))
+        rc, meta, rows, md, _ = self.aggregate(missing)
+        self.assertEqual(rc, 0)
+        # Only the eight harnesses of U2-s1 are NOT_RUN; unlisted harnesses are not expected.
+        u2 = [r for r in rows if r["config"] == "U2" and r["partition"] != "0"]
+        self.assertEqual(len(u2), 16)
+        lost = [r for r in u2 if r["outcome"] == "NOT_RUN"]
+        self.assertEqual(({r["invocation"] for r in lost}, {r["shard"] for r in lost},
+                          {r["result_source"] for r in lost}, len(lost)),
+                         ({"U2-s1"}, {"1/2"}, {"MISSING_ARTIFACT"}, 8))
+
+        def edit(fn):
+            def mutate(tree):
+                path = os.path.join(tree, u2s1, "request.json")
+                doc = census.load_json(path)
+                fn(doc)
+                census.write_json(path, doc)
+            return mutate
+        cases = [
+            (edit(lambda d: d["harnesses"][0].update(role="anchor"
+                                                      if d["harnesses"][0]["role"] == "affected"
+                                                      else "affected")),
+             "not listed in census_subset with that role"),
+            (edit(lambda d: d.update(jobs=2)), "jobs 2 != 1"),
+            (edit(lambda d: d.update(rss_cap_kib=6291456)), "rss_cap_kib 6291456 != 13631488"),
+            (edit(lambda d: d["harnesses"].append({"harness": P_N8 + "smoke::x", "kind": "x",
+                                                   "role": "anchor"})),
+             "not listed in census_subset with that role"),
+        ]
+        for mutate, needle in cases:
+            rc, meta, _, _, _ = self.aggregate(mutate)
+            self.assertEqual(rc, 1, needle)
+            self.assertTrue(any(needle in p for p in meta["identity_problems"]),
+                            (needle, meta["identity_problems"]))
+
+        def prc_drift(tree):
+            path = os.path.join(tree, "in", "ub-census-U-s2", "U-prc", "request.json")
+            doc = census.load_json(path)
+            doc["rustflags"] = "--cfg other"
+            census.write_json(path, doc)
+        rc, meta, _, _, _ = self.aggregate(prc_drift)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("pr752 controls or their RUSTFLAGS differ" in p
+                            for p in meta["identity_problems"]))
+
+
+class LineMapTests(unittest.TestCase):
+    def test_known_shifts(self):
+        line_map = census.load_configs()["std"]["previous"]["line_map"]
+        ss = "/w/head/library/core/src/slice/sort/shared/smallsort.rs"
+        vr = "/w/head/library/core/src/slice/sort/shared/smallsort/verify.rs"
+        cases = {f"{ss}:383": "383", f"{ss}:620": "620", f"{ss}:621": "CHANGED(621)",
+                 f"{ss}:636": "636", f"{ss}:637": "663", f"{ss}:657": "683",
+                 f"{ss}:658": "CHANGED(658)", f"{ss}:659": "702", f"{ss}:782": "825",
+                 f"{ss}:790": "833", f"{ss}:914": "957", f"{vr}:28": "28", f"{vr}:29": "32",
+                 f"{vr}:44": "52", f"{vr}:80": "89"}
+        for loc, want in cases.items():
+            self.assertEqual(census.map_location(loc, line_map).rpartition(":")[2], want, loc)
+        self.assertEqual(census.map_location("/w/head/library/core/src/mem/mod.rs:1293",
+                                             line_map), "library/core/src/mem/mod.rs:1293")
+        self.assertEqual(census.map_location("", line_map), "")
+
+    def test_map_equals_git_diff(self):
+        repo = os.path.dirname(HERE)
+        prev = census.load_configs()["std"]["previous"]
+        new = census.load_configs()["std"]["census_commit"]
+        for path, hunks in prev["line_map"].items():
+            try:
+                diff = subprocess.run(["git", "-C", repo, "diff", "-U0", prev["commit"], new,
+                                       "--", path], check=True, capture_output=True,
+                                      text=True).stdout
+            except (OSError, subprocess.CalledProcessError):
+                self.skipTest("commits not available")
+            got = []
+            for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M):
+                os_, oc, ns, nc = m.groups()
+                got.append([int(os_), 1 if oc is None else int(oc), int(ns),
+                            1 if nc is None else int(nc)])
+            self.assertEqual(got, hunks, path)
+        changed = subprocess.run(["git", "-C", repo, "diff", "--name-only", prev["commit"], new,
+                                  "--", "library"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(sorted(changed), sorted(list(prev["line_map"]) + [
+            "library/core/src/slice/sort/shared/smallsort/verify/fallback_n8.rs"]))
+
+
+class CarryTests(unittest.TestCase):
+    """census.py carry over a synthetic previous census of 247 x (U, V0, V1, V2, U2) and a
+    synthetic N8 aggregate (V2b on 255, the subset configs on 16)."""
+
+    PREV_TOOLS = ("configs.json", "harnesses.tsv", "known-issues.json", "census.py",
+                  "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.root = os.path.join(self.tmp, "ctl")
+        os.makedirs(os.path.join(self.root, "previous"))
+        for name in self.PREV_TOOLS:
+            shutil.copy(os.path.join(HERE, name), self.root)
+        shutil.copy(os.path.join(HERE, census.PREVIOUS_LIST),
+                    os.path.join(self.root, "previous"))
+        self.configs = census.load_configs()
+        self.rows = census.load_harnesses()
+        self.prev_names = [r["harness"] for r in census.load_previous(self.configs)]
+        self.request = committed_request()
+        self.request_path = os.path.join(self.tmp, "request.json")
+        census.write_json(self.request_path, self.request)
+        sub = self.request["run"]["census_subset"]
+        self.anchors = sub["anchors"]
+        self.listed = set(sub["affected"] + sub["anchors"])
+        self.old_dir, self.new_dir = os.path.join(self.tmp, "old"), os.path.join(self.tmp, "new")
+        self.old_kani = {"U": "pin", "V0": "pin", "V1": "v1", "V2": "v2", "U2": "u2"}
+        self.write_old()
+        self.write_new()
+        self.old_here = census.HERE
+        census.HERE = self.root
+
+    def tearDown(self):
+        census.HERE = self.old_here
+        shutil.rmtree(self.tmp)
+
+    def kani_commit(self, key):
+        return "59ef3a579c279b60b43831ad1095fd29b80087f6" if key == "v2" else \
+            self.configs["kani"][key]["commit"]
+
+    def old_row(self, config, name, **over):
+        flags = {"U": "-Z uninit-checks", "U2": "-Z uninit-checks"}.get(config,
+                                                                         "-Z valid-value-checks")
+        row = {**{k: "" for k in census.CSV_FIELDS}, "config": config,
+               "invocation": f"{config}-p1", "kani": self.old_kani.get(config, ""),
+               "kani_commit": self.kani_commit(self.old_kani[config]) if config in
+               self.old_kani else "", "flags": flags,
+               "std_commit": self.configs["std"]["previous"]["commit"], "partition": "1",
+               "harness": name, "kind": "standard-harnesses", "outcome": "VERIFIED",
+               "verification_time_s": "2.0", "source": "run 46909974898", "identity_ok": "true"}
+        row.update(over)
+        return row
+
+    def write_old(self, mutate=None):
+        os.makedirs(self.old_dir, exist_ok=True)
+        rows = [self.old_row(c, n) for c in self.old_kani for n in self.prev_names]
+        a0 = self.anchors[0]
+        for r in rows:
+            if (r["config"], r["harness"]) == ("U2", a0):
+                r.update(outcome="FAILED", failed_id="mem::transmute_neo::<x>.safety_check.1",
+                         failed_class="safety_check", failed_description="UB",
+                         failed_location="/w/head/library/core/src/slice/sort/shared/"
+                                         "smallsort.rs:782")
+            if (r["config"], r["harness"]) == ("V2", self.prev_names[3]):
+                r.update(outcome="TIMEOUT")
+        for kani, inv in (("pin", "pin-U"), ("v1", "v1-V1"), ("v2", "v2-V2"), ("u2", "u2-U2")):
+            rows.append(self.old_row("V1", "x::ub_census::valid_char_stable_n09", kani=kani,
+                                     kani_commit=self.kani_commit(kani), invocation=inv,
+                                     partition="0", std_commit="0c101b2d3974ae57b4a3005d22c51a"
+                                                               "06b6ca09e8"))
+        if mutate:
+            mutate(rows)
+        fields = list(rows[0])
+        with open(os.path.join(self.old_dir, "ub-census.csv"), "w", newline="") as handle:
+            w = csv.DictWriter(handle, fieldnames=fields)
+            w.writeheader()
+            w.writerows(rows)
+        census.write_json(os.path.join(self.old_dir, "aggregate.json"), {"cross_run_ok": True})
+        census.write_json(os.path.join(self.old_dir, "summaries.json"), [
+            {"invocation": inv, "kani": kani, "source": "run 46909974898", "identity_ok": True,
+             "control": {"valid_pos": {"outcome": "VERIFIED", "verdict": "MATCH",
+                                       "failed_ids": [], "failed_location": ""}}}
+            for kani, inv in (("pin", "pin-U"), ("v1", "v1-V1"), ("v2", "v2-V2"),
+                              ("u2", "u2-U2"))])
+        cfg_path = os.path.join(self.root, "configs.json")
+        doc = census.load_json(cfg_path)
+        doc["std"]["previous"]["summary_csv_sha256"] = census.file_sha256(
+            os.path.join(self.old_dir, "ub-census.csv"))
+        census.write_json(cfg_path, doc)
+
+    def write_new(self, mutate=None):
+        os.makedirs(self.new_dir, exist_ok=True)
+        std = self.configs["std"]["census_commit"]
+        rows = []
+        for config, cfg in self.configs["configs"].items():
+            for name in (r["harness"] for r in self.rows):
+                if config != "V2b" and name not in self.listed:
+                    continue
+                rows.append(self.old_row(config, name, kani=cfg["kani"],
+                                         kani_commit=self.kani_commit(cfg["kani"]),
+                                         std_commit=std, source="run 99",
+                                         invocation=f"{config}-s1", std_partition="2",
+                                         role="" if config == "V2b" else "anchor"
+                                         if name in self.anchors else "affected"))
+        a0 = self.anchors[0]
+        for r in rows:
+            if (r["config"], r["harness"]) == ("U2", a0):
+                r.update(outcome="FAILED", failed_id="mem::transmute_neo::<x>.safety_check.1",
+                         failed_class="safety_check", failed_description="UB",
+                         failed_location="/w/head/library/core/src/slice/sort/shared/"
+                                         "smallsort.rs:825")
+        rows.append(self.old_row("V2b", "x::ub_census::valid_char_stable_n09", kani="v2b",
+                                 kani_commit=self.kani_commit("v2b"), invocation="v2b-V2b",
+                                 partition="0", std_commit=self.configs["std"]["control_commit"],
+                                 source="run 99"))
+        if mutate:
+            mutate(rows)
+        fields = list(dict.fromkeys(list(rows[0]) + ["role", "std_partition"]))
+        with open(os.path.join(self.new_dir, "ub-census.csv"), "w", newline="") as handle:
+            w = csv.DictWriter(handle, fieldnames=fields)
+            w.writeheader()
+            w.writerows(rows)
+        census.write_json(os.path.join(self.new_dir, "aggregate.json"), {"cross_run_ok": True})
+        census.write_json(os.path.join(self.new_dir, "summaries.json"), [
+            {"invocation": "v2b-V2b", "kani": "v2b", "source": "run 99", "identity_ok": True,
+             "control": {"valid_pos": {"outcome": "VERIFIED", "verdict": "MATCH",
+                                       "failed_ids": [], "failed_location": ""}}}])
+
+    def carry(self):
+        out = os.path.join(self.tmp, f"out{time.monotonic_ns()}")
+        rc = census.main(["carry", "--new", self.new_dir, "--old", self.old_dir, "--request",
+                          self.request_path, "--out", out])
+        meta = census.load_json(os.path.join(out, "carry.json"))
+        rows = list(csv.DictReader(open(os.path.join(out, "ub-census.csv"))))
+        return rc, meta, rows, open(os.path.join(out, "SUMMARY.md")).read()
+
+    def test_carry(self):
+        rc, meta, rows, md = self.carry()
+        self.assertEqual(rc, 0, meta["problems"])
+        self.assertEqual(meta["rows"], {"U": {"this run": 16, "carried": 239},
+                                        "V0": {"this run": 16, "carried": 239},
+                                        "V1": {"this run": 16, "carried": 239},
+                                        "V2b": {"this run": 255, "carried": 0},
+                                        "U2": {"this run": 16, "carried": 239}})
+        census_rows = [r for r in rows if r["partition"] != "0"]
+        prev, std = self.configs["std"]["previous"]["commit"], self.configs["std"]["census_commit"]
+        for r in census_rows:
+            origin = "this run" if r["config"] == "V2b" or r["harness"] in self.listed else \
+                "carried"
+            self.assertEqual((r["row_origin"], r["std_source"]),
+                             (origin, std if origin == "this run" else prev), r["harness"])
+        self.assertEqual({a["verdict"] for a in meta["anchors"]}, {"MATCH"})
+        self.assertEqual(len(meta["anchors"]), 20)
+        # The anchor's first failed check moved with the line map: :782 -> :825.
+        (a0,) = [r for r in census_rows if (r["config"], r["harness"]) == ("U2", self.anchors[0])]
+        self.assertEqual((a0["anchor_verdict"], a0["n8_prev_failed_location"]),
+                         ("MATCH", "library/core/src/slice/sort/shared/smallsort.rs:825"))
+        # V2b rows carry the V2 row of the same harness for comparison.
+        (v2b,) = [r for r in census_rows if (r["config"], r["harness"]) ==
+                  ("V2b", self.prev_names[3])]
+        self.assertEqual((v2b["n8_prev_config"], v2b["n8_prev_outcome"],
+                          v2b["n8_prev_kani_commit"][:10]), ("V2", "TIMEOUT", "59ef3a579c"))
+        self.assertIn("| V2b | V2 | `", md)
+        # Controls: v2b from this run; pin, v1 and u2 carried; old v2 dropped.
+        ctl = {r["invocation"]: r["row_origin"] for r in rows if r["partition"] == "0"}
+        self.assertEqual(ctl, {"v2b-V2b": "this run", "pin-U": "carried", "v1-V1": "carried",
+                               "u2-U2": "carried"})
+        self.assertIn("| U | pin | 16 | 239 | 255 |", md)
+        self.assertIn("## Carry checks\n\nOK:", md)
+
+    def test_anchor_mismatch_stops(self):
+        a = self.anchors[1]
+
+        def other_check(rows):
+            for r in rows:
+                if (r["config"], r["harness"]) == ("U", a):
+                    r.update(outcome="UNSUPPORTED", failed_id="y.unsupported_construct.1",
+                             failed_class="unsupported_construct")
+        self.write_new(other_check)
+        rc, meta, rows, md = self.carry()
+        self.assertEqual(rc, 3)
+        self.assertFalse(meta["anchors_ok"])
+        (bad,) = [x for x in meta["anchors"] if x["verdict"] != "MATCH"]
+        self.assertEqual((bad["config"], bad["harness"], bad["verdict"]), ("U", a, "MISMATCH"))
+        self.assertTrue(any("bucket: 'VERIFIED' -> 'UNSUPPORTED'" in d for d in bad["diff"]))
+
+        def moved(rows):
+            for r in rows:
+                if (r["config"], r["harness"]) == ("U2", self.anchors[0]):
+                    r["failed_location"] = r["failed_location"].replace(":825", ":782")
+        self.write_new(moved)
+        rc, meta, _, _ = self.carry()
+        self.assertEqual(rc, 3)
+        self.write_new(lambda rows: [r.update(outcome="TIMEOUT") for r in rows
+                                     if (r["config"], r["harness"]) == ("V1", a)])
+        rc, meta, _, _ = self.carry()
+        self.assertEqual((rc, [x["verdict"] for x in meta["anchors"] if x["verdict"] != "MATCH"]),
+                         (3, ["NO_RESULT"]))
+
+    def test_carry_identity(self):
+        name = [n for n in self.prev_names if n not in self.listed][0]
+
+        def wrong_kani(rows):
+            for r in rows:
+                if (r["config"], r["harness"]) == ("V1", name):
+                    r["kani_commit"] = "0" * 40
+        cases = [
+            (lambda: self.write_old(wrong_kani), "previous row has kani_commit"),
+            (lambda: self.write_new(lambda rows: rows.remove(
+                [r for r in rows if r["config"] == "U2" and r["harness"] in self.listed][0])),
+             "no row in this aggregate"),
+            (lambda: census.write_json(os.path.join(self.new_dir, "aggregate.json"),
+                                       {"cross_run_ok": False}), "this aggregate: cross_run_ok"),
+            (lambda: open(os.path.join(self.old_dir, "ub-census.csv"), "a").write("x\n"),
+             "SHA-256 differs"),
+        ]
+        for apply, needle in cases:
+            self.write_old()
+            self.write_new()
+            apply()
+            rc, meta, _, md = self.carry()
+            self.assertEqual(rc, 1, needle)
+            self.assertTrue(any(needle in p for p in meta["problems"]), (needle, meta["problems"]))
+            self.assertIn("## Carry checks\n\nFAILED:", md)
 
 
 if __name__ == "__main__":

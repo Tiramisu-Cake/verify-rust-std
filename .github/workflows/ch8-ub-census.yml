@@ -4,14 +4,17 @@
 # explicitly which census configs, control jobs and discovery this run executes ("run") and
 # which come from earlier runs of this workflow ("reuse"); the jobs not named do not start.
 # "run.census_retry" reruns an explicit list of rows of one reused run with resources of its
-# own (jobs <config>-r<k>); the aggregate replaces exactly those rows.
+# own (jobs <config>-r<k>); the aggregate replaces exactly those rows. "run.census_subset" runs
+# an explicit harness list for some configs (jobs <config>-s<k>); census.py carry completes them
+# offline from the previous census. "run.pr_controls" adds, after the main invocation of one job
+# per config, the pr752 negative controls compiled under kani_smallsort_controls.
 # Every Kani invocation goes through the organizers' scripts/run-kani.sh; see
 # ch8-ub-census/run-invocation.sh.
 name: CH8 UB census
 
 on:
   push:
-    branches: ['ci/ch8-ub-census-20261202']
+    branches: ['ci/ch8-ub-census-20261206']
     paths: ['ch8-ub-census/RUN-REQUEST.json']
 
 permissions:
@@ -26,8 +29,8 @@ defaults:
     shell: bash
 
 env:
-  STD_CENSUS_SHA: 791b83df97499363218aac418cc6055f3856a812
-  STD_CONTROL_SHA: 0c101b2d3974ae57b4a3005d22c51a06b6ca09e8
+  STD_CENSUS_SHA: ba127f03ae0e850257ffa8f280a82c53b784b289
+  STD_CONTROL_SHA: 14ac8cfc3a8ad883e52508e7442e69181fd5d211
 
 jobs:
   gate:
@@ -116,8 +119,10 @@ jobs:
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      # {config, partition, shard, id, mode} for each selected config, partition and shard
-      # (mode census), or for each shard of a retry list (mode retry, partition 0).
+      # {config, partition, shard, id, mode, prc} for each selected config, partition and shard
+      # (mode census), each shard of a retry list (mode retry, partition 0) or of the subset list
+      # (mode subset, partition 0); prc=yes on the one job per config that also runs the pr752
+      # controls.
       matrix: ${{ fromJSON(needs.gate.outputs.census_matrix) }}
     steps:
       - name: Remove unnecessary software to free up disk space
@@ -146,6 +151,10 @@ jobs:
             python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
               --retry-shard "${{ matrix.shard }}" \
               --request ctl/ch8-ub-census/RUN-REQUEST.json --std head --out "$out"
+          elif [[ "${{ matrix.mode }}" == subset ]]; then
+            python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
+              --subset-shard "${{ matrix.shard }}" \
+              --request ctl/ch8-ub-census/RUN-REQUEST.json --std head --out "$out"
           else
             python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
               --partition "${{ matrix.partition }}" --shard "${{ matrix.shard }}" --std head \
@@ -157,7 +166,7 @@ jobs:
           install -m 0755 ctl/ch8-ub-census/cbmc_wrap.py "$RUNNER_TEMP/shim/cbmc"
           echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
       - name: Run Kani through run-kani.sh
-        timeout-minutes: 320
+        timeout-minutes: 260
         run: |
           bash ctl/ch8-ub-census/run-invocation.sh head "$RUNNER_TEMP/census/${{ matrix.id }}"
       - name: Collect
@@ -166,6 +175,24 @@ jobs:
           python3 -I ctl/ch8-ub-census/census.py collect \
             --out "$RUNNER_TEMP/census/${{ matrix.id }}" \
             --metadata-root head/target --kani-dir head/kani_build
+      - name: Run the pr752 controls under kani_smallsort_controls (Kani already built)
+        if: matrix.prc == 'yes'
+        timeout-minutes: 50
+        run: |
+          out="$RUNNER_TEMP/census/${{ matrix.config }}-prc"
+          mkdir -p "$out"
+          python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
+            --pr-controls --request ctl/ch8-ub-census/RUN-REQUEST.json --std head --out "$out"
+          cp "$RUNNER_TEMP/census/${{ matrix.id }}/std.json" "$out/std.json"
+          bash ctl/ch8-ub-census/run-invocation.sh head "$out"
+      - name: Collect the pr752 controls
+        if: always() && matrix.prc == 'yes'
+        run: |
+          out="$RUNNER_TEMP/census/${{ matrix.config }}-prc"
+          if [[ -f "$out/request.json" ]]; then
+            python3 -I ctl/ch8-ub-census/census.py collect --out "$out" \
+              --metadata-root head/target --kani-dir head/kani_build
+          fi
       - name: Pack per-harness output files
         if: always()
         run: bash ctl/ch8-ub-census/pack-outputs.sh "$RUNNER_TEMP/census"
@@ -182,11 +209,18 @@ jobs:
           retention-days: 30
       - name: Identity and completeness
         run: |
-          s="$RUNNER_TEMP/census/${{ matrix.id }}/summary.json"
-          jq '{identity_ok, export_present, counts, problems, warnings, resources,
-               memguard_kills, memguard_orphan_kills, min_mem_available_kib}' "$s"
-          jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"
-                 and .counts.NOT_RUN == 0' "$s" > /dev/null
+          ok=0
+          files=("$RUNNER_TEMP/census/${{ matrix.id }}/summary.json")
+          if [[ "${{ matrix.prc }}" == yes ]]; then
+            files+=("$RUNNER_TEMP/census/${{ matrix.config }}-prc/summary.json")
+          fi
+          for s in "${files[@]}"; do
+            jq '{invocation, identity_ok, export_present, counts, problems, warnings, resources,
+                 memguard_kills, memguard_orphan_kills, min_mem_available_kib, pr_control}' "$s" || ok=1
+            jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"
+                   and .counts.NOT_RUN == 0' "$s" > /dev/null || ok=1
+          done
+          exit "$ok"
 
   controls:
     name: Controls ${{ matrix.kani }}

@@ -3,13 +3,17 @@
 
 Subcommands, all offline apart from reading local files:
 
-  prepare   one census job: partition harnesses, Kani selection, argv for scripts/run-kani.sh
+  prepare   one census job: partition harnesses, Kani selection, argv for scripts/run-kani.sh;
+            or one shard of an explicit harness subset (--subset-shard), or the pr752 negative
+            controls compiled under their cfg (--pr-controls)
   control   one control job: the same for each OFF/ON invocation of the mutant roots
   stamp     prefix each stdin line with the epoch time (for phase durations)
   memguard  sample MemAvailable during a run; below the floor, kill the largest live CBMC
   collect   turn one invocation's Kani --export-json, CBMC shim log and run log into results.csv
   discover  compare a `kani list --format json` file with harnesses.tsv; standard partitions
   aggregate merge job outputs of this run and of reused earlier runs into one CSV and summary
+  carry     complete an aggregate of the N8 head with the rows of the previous census for
+            harnesses it did not rerun, each marked with its Std commit; compare the anchors
 
 Diagnostic data only, proof_credit=NONE.
 """
@@ -34,7 +38,7 @@ CSV_FIELDS = [
     "failed_location", "n_failed", "n_failed_unsupported", "unsupported_failed_ids",
     "n_properties", "covers_total", "covers_satisfied", "verification_time_s", "cbmc_wall_s",
     "cbmc_peak_rss_kib", "rss_source", "oom_source", "harness_timeout", "issue_hint",
-    "result_source", "shard", "jobs", "rss_cap_kib",
+    "result_source", "shard", "jobs", "rss_cap_kib", "role",
 ]
 WORKFLOW_PATH = ".github/workflows/ch8-ub-census.yml"
 
@@ -149,6 +153,44 @@ def retry_plan(retry):
     return plan
 
 
+def subset_names(subset, rows):
+    """The harnesses of `run.census_subset` (affected and anchors) in harnesses.tsv order."""
+    wanted = set(subset.get("affected") or []) | set(subset.get("anchors") or [])
+    return [r["harness"] for r in rows if r["harness"] in wanted]
+
+
+def subset_roles(subset):
+    roles = {name: "affected" for name in subset.get("affected") or []}
+    roles.update({name: "anchor" for name in subset.get("anchors") or []})
+    return roles
+
+
+def subset_plan(subset, rows):
+    """Subset jobs: for each config of `run.census_subset`, the subset list round-robin over
+    ceil(len / shard_size) shards, ids <config>-s<k>. The same list for every config."""
+    names = subset_names(subset, rows)
+    shards = max(1, -(-len(names) // int(subset["shard_size"])))
+    plan = []
+    for config in subset["configs"]:
+        for shard in range(1, shards + 1):
+            plan.append({"config": config, "partition": 0, "shard": shard, "shards": shards,
+                         "id": f"{config}-s{shard}", "mode": "subset",
+                         "harnesses": [n for i, n in enumerate(names) if i % shards + 1 == shard]})
+    return plan
+
+
+def load_previous(configs, root=HERE):
+    """The harness list of the previous census head, checked against its recorded SHA-256."""
+    prev = configs["std"]["previous"]
+    path = os.path.join(root, prev["harnesses_file"])
+    require(file_sha256(path) == prev["harnesses_sha256"],
+            f"{prev['harnesses_file']} differs from its recorded SHA-256")
+    with open(path, encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    require(len(rows) == prev["harness_count"], f"{prev['harnesses_file']} has {len(rows)} rows")
+    return rows
+
+
 def census_positions(rows, parts):
     """harness -> (standard census partition, position in it)."""
     positions = {}
@@ -234,8 +276,15 @@ def cmd_prepare(args):
     cfg = configs["configs"][args.config]
     out_dir = os.path.abspath(args.out)
     os.makedirs(out_dir, exist_ok=True)
+    require(sum(x is not None and x is not False for x in
+                (args.retry_shard, args.subset_shard, args.pr_controls or None)) <= 1,
+            "--retry-shard, --subset-shard and --pr-controls exclude each other")
     if args.retry_shard is not None:
         return prepare_retry(args, configs, rows, cfg, out_dir)
+    if args.subset_shard is not None:
+        return prepare_subset(args, configs, rows, cfg, out_dir)
+    if args.pr_controls:
+        return prepare_pr_controls(args, configs, cfg, out_dir)
     selected = shard_rows(partition_rows(rows, args.partition, census["partitions"]),
                           args.shard, census["shards"])
     names = [row["harness"] for row in selected]
@@ -295,6 +344,77 @@ def prepare_retry(args, configs, rows, cfg, out_dir):
     write_invocation(out_dir, request, env)
     print(f"{job['id']}: retry of {len(harnesses)} harnesses from run {retry['base_run_id']}, "
           f"Kani {cfg['kani']}, jobs {res['jobs']}, RSS cap {res['rss_cap_kib']} KiB")
+    return 0
+
+
+def request_part(args, key):
+    require(args.request, f"this mode needs --request with run.{key}")
+    request_file = load_json(args.request)
+    part = (request_file.get("run") or {}).get(key)
+    require(isinstance(part, dict), f"the run request has no run.{key}")
+    return request_file, part
+
+
+def prepare_subset(args, configs, rows, cfg, out_dir):
+    """One subset job: shard k of the subset list of run.census_subset for one config, with the
+    census resources. Each harness keeps its standard census partition and its role (affected,
+    anchor) in the CSV."""
+    request_file, subset = request_part(args, "census_subset")
+    problems = check_subset(subset, request_file, configs, rows)
+    require(not problems, "census_subset: " + "; ".join(problems))
+    jobs = [j for j in subset_plan(subset, rows)
+            if j["config"] == args.config and j["shard"] == args.subset_shard]
+    require(len(jobs) == 1, f"no subset shard {args.subset_shard} for {args.config}")
+    job, census = jobs[0], configs["census"]
+    by_name = {r["harness"]: r for r in rows}
+    positions = census_positions(rows, census["partitions"])
+    roles = subset_roles(subset)
+    harnesses = [{"harness": n, "kind": by_name[n]["kind"], "partition": positions[n][0],
+                  "role": roles[n]} for n in job["harnesses"]]
+    env = kani_selection(configs, cfg["kani"], args.std, out_dir)
+    request = {
+        "schema": "ch8-ub-census-request-v2", "proof_credit": "NONE", "kind": "census",
+        "config": args.config, "invocation": job["id"],
+        "partition": None, "partitions": census["partitions"],
+        "shard": job["shard"], "shards": job["shards"],
+        "subset": {"shard_size": subset["shard_size"], "size": len(subset_names(subset, rows))},
+        "kani_key": cfg["kani"], "kani": configs["kani"][cfg["kani"]], "flags": cfg["flags"],
+        "std_commit": configs["std"]["census_commit"], "std_tree": configs["std"]["census_tree"],
+        "harnesses": harnesses, "harness_timeout": census["harness_timeout"],
+        **resources(census),
+        "kani_args": kani_args(job["harnesses"], cfg["flags"], census,
+                               os.path.join(out_dir, "export.json")),
+    }
+    write_invocation(out_dir, request, env)
+    print(f"{job['id']}: {len(harnesses)} subset harnesses, Kani {cfg['kani']}, "
+          f"jobs {census['jobs']}, RSS cap {census['rss_cap_kib']} KiB")
+    return 0
+
+
+def prepare_pr_controls(args, configs, cfg, out_dir):
+    """The pr752 negative controls of configs.json `pr_controls` for one config: the exact
+    census commit compiled with their cfg (RUSTFLAGS, set by run-invocation.sh only after an
+    earlier invocation of the job built this Kani), the config's Kani and flags, census
+    resources. Rows have partition 0 and never enter the census counts."""
+    request_file, prc = request_part(args, "pr_controls")
+    require(args.config in (prc.get("configs") or []), f"{args.config} has no pr_controls")
+    spec, census = configs["pr_controls"], configs["census"]
+    env = kani_selection(configs, cfg["kani"], args.std, out_dir)
+    names = [h["harness"] for h in spec["harnesses"]]
+    request = {
+        "schema": "ch8-ub-census-request-v2", "proof_credit": "NONE", "kind": "prcontrol",
+        "config": args.config, "invocation": f"{args.config}-prc", "partition": 0,
+        "kani_key": cfg["kani"], "kani": configs["kani"][cfg["kani"]], "flags": cfg["flags"],
+        "std_commit": configs["std"]["census_commit"], "std_tree": configs["std"]["census_tree"],
+        "rustflags": spec["rustflags"],
+        "harnesses": [{"harness": h["harness"], "kind": h["kind"], "role": "pr-control",
+                       "expected": h["expected"]} for h in spec["harnesses"]],
+        "harness_timeout": census["harness_timeout"], **resources(census),
+        "kani_args": kani_args(names, cfg["flags"], census, os.path.join(out_dir, "export.json")),
+    }
+    write_invocation(out_dir, request, env)
+    print(f"{args.config}-prc: {len(names)} pr752 controls with RUSTFLAGS='{spec['rustflags']}', "
+          f"Kani {cfg['kani']}")
     return 0
 
 
@@ -381,6 +501,7 @@ def file_sha256(path):
 
 
 WORKFLOW = "../.github/workflows/ch8-ub-census.yml"
+PREVIOUS_LIST = "previous/harnesses-791b83df97.tsv"
 
 
 REQUEST_SCHEMA = "ch8-ub-census-run-request-v2"
@@ -436,6 +557,67 @@ def check_retry(retry, request, configs, names):
     return problems
 
 
+SUBSET_KEYS = ("configs", "affected", "anchors", "shard_size")
+
+
+def check_subset(subset, request, configs, rows):
+    """`run.census_subset`: the configs that run only an explicit list (harnesses whose checked
+    code changed, plus anchors whose code did not). Every harness new on this head must be in
+    the affected list (no earlier row exists for it), and every anchor must have one on the
+    previous head."""
+    problems = [f"census_subset: {key} missing" for key in SUBSET_KEYS if key not in subset]
+    if problems:
+        return problems
+    names = {r["harness"] for r in rows}
+    for key in ("configs", "affected", "anchors"):
+        items = subset[key]
+        if not isinstance(items, list) or not items:
+            problems.append(f"census_subset: {key} must be a non-empty list")
+        elif len(set(items)) != len(items):
+            problems.append(f"census_subset: {key} lists an entry twice")
+    if problems:
+        return problems
+    unknown = [c for c in subset["configs"] if c not in configs["configs"]]
+    if unknown:
+        problems.append(f"census_subset: unknown configs {unknown}")
+    both = sorted(set(subset["affected"]) & set(subset["anchors"]))
+    if both:
+        problems.append(f"census_subset: affected and anchor at once: {both[:3]}")
+    outside = [h for h in subset["affected"] + subset["anchors"] if h not in names]
+    if outside:
+        problems.append(f"census_subset: harnesses outside harnesses.tsv: {outside[:3]}")
+    size = subset["shard_size"]
+    if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+        problems.append("census_subset: shard_size must be an integer >= 1")
+    if "previous" in configs["std"]:
+        previous = {r["harness"] for r in load_previous(configs, HERE)}
+        new = sorted(names - previous)
+        unlisted = [h for h in new if h not in subset["affected"]]
+        if unlisted:
+            problems.append(f"census_subset: harnesses new on this head must be affected: "
+                            f"{unlisted[:3]}")
+        fresh_anchor = [h for h in subset["anchors"] if h not in previous]
+        if fresh_anchor:
+            problems.append(f"census_subset: anchors without a previous row: {fresh_anchor[:3]}")
+    return problems
+
+
+def check_pr_controls(prc, run, configs):
+    """`run.pr_controls`: configs whose last census or subset job also runs the pr752 negative
+    controls of configs.json under their cfg."""
+    if "pr_controls" not in configs:
+        return ["pr_controls: configs.json has no pr_controls"]
+    items = prc.get("configs")
+    if not isinstance(items, list) or not items or len(set(items)) != len(items):
+        return ["pr_controls: configs must be a non-empty list without repeats"]
+    ran = set(run.get("census_configs") or []) | set((run.get("census_subset") or {})
+                                                     .get("configs") or [])
+    stray = [c for c in items if c not in ran]
+    if stray:
+        return [f"pr_controls: {stray} run no census or subset job in this run"]
+    return []
+
+
 def check_selection(request, configs, names=None):
     """`run` names what this run executes and `reuse` the earlier runs whose artifacts the
     aggregate takes. Both are required and explicit (a missing field runs nothing); together
@@ -469,6 +651,22 @@ def check_selection(request, configs, names=None):
             discover.append(label)
         elif spec.get("discover") is not False and "discover" in spec:
             problems.append(f"{label}: discover must be true or false")
+    subset = run.get("census_subset")
+    if subset is not None:
+        if not isinstance(subset, dict):
+            problems.append("run: census_subset must be an object")
+        else:
+            for value in subset.get("configs") or []:
+                if value in all_configs and value in owner_cfg:
+                    problems.append(f"run (subset): {value} already taken by {owner_cfg[value]}")
+                elif value in all_configs:
+                    owner_cfg[value] = "run (subset)"
+            problems += check_subset(subset, request, configs, load_harnesses(HERE))
+    if run.get("pr_controls") is not None:
+        if not isinstance(run["pr_controls"], dict):
+            problems.append("run: pr_controls must be an object")
+        else:
+            problems += check_pr_controls(run["pr_controls"], run, configs)
     for entry in reuse:
         if not isinstance(entry.get("run_id"), int) or isinstance(entry.get("run_id"), bool):
             problems.append(f"reuse: run_id {entry.get('run_id')!r} is not an integer")
@@ -503,13 +701,23 @@ def gate_outputs(request, configs, rows):
     run = request["run"]
     plan = [dict(job, mode="census") for job in census_plan(configs, rows,
                                                            run["census_configs"])]
+    if run.get("census_subset"):
+        plan += subset_plan(run["census_subset"], rows)
     if run.get("census_retry"):
         plan += retry_plan(run["census_retry"])
-    include = [{k: job[k] for k in ("config", "partition", "shard", "id", "mode")}
+    # The pr752 controls of a config run after the main invocation of that config's last job,
+    # whose run-kani.sh call has built the Kani by then.
+    hosts = {}
+    for job in plan:
+        if job["config"] in ((run.get("pr_controls") or {}).get("configs") or []):
+            hosts[job["config"]] = job["id"]
+    include = [dict({k: job[k] for k in ("config", "partition", "shard", "id", "mode")},
+                    prc="yes" if hosts.get(job["config"]) == job["id"] else "no")
                for job in plan]
     controls = [k for k in configs["controls"]["jobs"] if k in run["controls"]]
     return {"census_matrix": json.dumps({"include": include}, separators=(",", ":")),
             "census_count": str(len(include)),
+            "pr_control_hosts": json.dumps(hosts, sort_keys=True, separators=(",", ":")),
             "controls": json.dumps(controls, separators=(",", ":")),
             "controls_count": str(len(controls)),
             "discover": "true" if run["discover"] else "false",
@@ -531,7 +739,8 @@ def cmd_gate(args):
         if file_sha256(os.path.join(HERE, name)) != digest:
             problems.append(f"{name} digest differs")
     expected_inputs = {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
-                       "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh", WORKFLOW}
+                       "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh", WORKFLOW,
+                       PREVIOUS_LIST}
     if set(request.get("inputs_sha256", {})) != expected_inputs:
         problems.append("inputs_sha256 must list exactly " + ", ".join(sorted(expected_inputs)))
     configs = load_configs()
@@ -542,6 +751,7 @@ def cmd_gate(args):
     print(json.dumps({"go": request.get("go"), "attempt": request.get("attempt"),
                       "problems": problems, "census_jobs": outputs.get("census_count"),
                       "controls": outputs.get("controls"), "discover": outputs.get("discover"),
+                      "pr_control_hosts": outputs.get("pr_control_hosts"),
                       "reuse_runs": outputs.get("reuse_runs")}, sort_keys=True))
     if problems:
         return 1
@@ -1075,7 +1285,7 @@ def cmd_collect(args):
                 "kani": request["kani_key"], "kani_commit": expected["commit"],
                 "flags": " ".join(request["flags"]), "std_commit": request["std_commit"],
                 "partition": item.get("partition", request["partition"]), "harness": name,
-                "kind": item["kind"],
+                "kind": item["kind"], "role": item.get("role", ""),
                 "harness_timeout": request["harness_timeout"], **request_resources(request),
                 "cbmc_wall_s": round(res["wall"], 3) if res.get("ends") else "",
                 "cbmc_peak_rss_kib": res.get("peak", "") if res else "",
@@ -1128,6 +1338,9 @@ def cmd_collect(args):
     }
     if request["kind"] == "control":
         summary["control"] = control_verdicts(request, rows, exported)
+    if request["kind"] == "prcontrol":
+        summary["pr_control"] = pr_control_verdicts(request, rows, exported)
+        summary["rustflags"] = request.get("rustflags")
     write_json(os.path.join(out_dir, "summary.json"), summary)
     print(json.dumps({"invocation": request["invocation"], "counts": counts,
                       "problems": problems}, sort_keys=True))
@@ -1179,6 +1392,49 @@ def control_verdicts(request, rows, exported, expected_checks=None):
                                   "failed_ids": [p.get("id", "") for p in failed],
                                   "failed_id": row.get("failed_id", ""),
                                   "failed_location": row.get("failed_location", "")}
+    return verdicts
+
+
+def pr_expected_check(prop, expected):
+    """A failed check with the control's expected description, in its file, on a line of its
+    range."""
+    line = str(prop.get("line") or "")
+    low, high = expected["lines"]
+    return (str(prop.get("file") or "").endswith(expected["file"]) and line.isdigit()
+            and low <= int(line) <= high
+            and re.search(expected["description"], prop.get("description") or "") is not None)
+
+
+def pr_control_verdicts(request, rows, exported):
+    """MATCH: FAILED, at least one failed check, and every failed check that is not an
+    unsupported construct is the expected one; unsupported failures are counted beside it.
+    FLAG_NOT_WORKING: only unsupported checks failed, so the expected check was cut. MISMATCH:
+    VERIFIED, or a failed check other than the expected one. A run without a result keeps its
+    outcome as the verdict."""
+    by_name = {r["harness"]: r for r in rows}
+    verdicts = {}
+    for item in request["harnesses"]:
+        row = by_name[item["harness"]]
+        outcome = row["outcome"]
+        failed = (exported.get(item["harness"]) or {}).get("failed_properties") or []
+        real = [p for p in failed if p.get("class") != "unsupported_construct"]
+        expected = [p for p in real if pr_expected_check(p, item["expected"])]
+        if outcome in ("TIMEOUT", "OOM", "CRASH", "NOT_RUN"):
+            verdict = outcome
+        elif outcome == "UNSUPPORTED":
+            verdict = "FLAG_NOT_WORKING"
+        elif outcome == "FAILED" and expected and len(expected) == len(real):
+            verdict = "MATCH"
+        else:
+            verdict = "MISMATCH"
+        verdicts[item["harness"].split("::")[-1]] = {
+            "harness": item["harness"], "outcome": outcome, "verdict": verdict,
+            "n_failed": len(failed), "n_expected": len(expected),
+            "n_unsupported": len(failed) - len(real),
+            "failed_ids": [p.get("id", "") for p in failed],
+            "unexpected": [f"{p.get('id', '')} {(p.get('description') or '')[:120]} @ "
+                           f"{location(p)}" for p in real if p not in expected][:5],
+            "failed_id": row.get("failed_id", ""), "failed_location": row.get("failed_location", "")}
     return verdicts
 
 
@@ -1237,9 +1493,12 @@ def read_csv(path):
 
 
 def complete_census_rows(rows, summaries, configs, harness_rows, shards_by_config=None,
-                         source_by_config=None):
+                         source_by_config=None, expected=None):
     """Mark identity per row and add a NOT_RUN row for every expected (config, harness) pair that
-    no selected artifact reports. Control rows (partition 0) pass through unchanged."""
+    no selected artifact reports. Control rows (partition 0) pass through unchanged. `expected`
+    maps a subset config to {harness: (partition, invocation, shard)}: only those are expected
+    for it."""
+    expected = expected or {}
     identity = {(s.get("source", ""), s["invocation"]): bool(s.get("identity_ok"))
                 for s in summaries}
     census = configs["census"]
@@ -1271,13 +1530,20 @@ def complete_census_rows(rows, summaries, configs, harness_rows, shards_by_confi
         for item in harness_rows:
             if (config, item["harness"]) in seen:
                 continue
-            partition, position = positions[item["harness"]]
-            shard = position % shards + 1
+            if config in expected:
+                if item["harness"] not in expected[config]:
+                    continue
+                partition, invocation, shard_text = expected[config][item["harness"]]
+            else:
+                partition, position = positions[item["harness"]]
+                shard = position % shards + 1
+                invocation = invocation_id(config, partition, shard, shards)
+                shard_text = f"{shard}/{shards}"
             out.append({**{k: "" for k in CSV_FIELDS}, "config": config,
-                        "invocation": invocation_id(config, partition, shard, shards),
+                        "invocation": invocation,
                         "kani": cfg["kani"], "kani_commit": configs["kani"][cfg["kani"]]["commit"],
                         "flags": " ".join(cfg["flags"]), "partition": str(partition),
-                        "shard": f"{shard}/{shards}", "harness": item["harness"],
+                        "shard": shard_text, "harness": item["harness"],
                         "kind": item["kind"], "outcome": "NOT_RUN",
                         "failed_description": "no result in the selected artifacts",
                         "result_source": "MISSING_ARTIFACT", "identity_ok": "n/a",
@@ -1329,6 +1595,7 @@ def read_invocation(directory, root):
     if isinstance(inv["kani"], dict):
         inv["kani"] = first.get("kani", "")
     inv["retry"] = (inv["request"] or {}).get("retry") if kind == "census" else None
+    inv["subset"] = (inv["request"] or {}).get("subset") if kind == "census" else None
     return inv
 
 
@@ -1377,7 +1644,7 @@ def invocation_identity(inv, configs, names):
     if req is None:
         return [f"{label}: no request.json"]
     std, problems = configs["std"], []
-    if inv["kind"] == "census":
+    if inv["kind"] in ("census", "prcontrol"):
         cfg = configs["configs"].get(req.get("config"))
         if cfg is None:
             return [f"{label}: unknown config {req.get('config')}"]
@@ -1385,9 +1652,19 @@ def invocation_identity(inv, configs, names):
         if req.get("kani_key") != cfg["kani"] or req.get("flags") != cfg["flags"]:
             problems.append(f"{label}: Kani {req.get('kani_key')} flags {req.get('flags')} "
                             f"!= {cfg['kani']} {cfg['flags']}")
-        extra = [h["harness"] for h in req.get("harnesses", []) if h["harness"] not in names]
-        if extra:
-            problems.append(f"{label}: harnesses outside harnesses.tsv: {extra[:3]}")
+        if inv["kind"] == "census":
+            extra = [h["harness"] for h in req.get("harnesses", []) if h["harness"] not in names]
+            if extra:
+                problems.append(f"{label}: harnesses outside harnesses.tsv: {extra[:3]}")
+        else:
+            spec = configs.get("pr_controls") or {}
+            want = [(h["harness"], json.dumps(h["expected"], sort_keys=True))
+                    for h in spec.get("harnesses", [])]
+            got = [(h.get("harness"), json.dumps(h.get("expected"), sort_keys=True))
+                   for h in req.get("harnesses", [])]
+            if got != want or req.get("rustflags") != spec.get("rustflags"):
+                problems.append(f"{label}: pr752 controls or their RUSTFLAGS differ from "
+                                "configs.json")
     else:
         want_std = (std["control_commit"], std["control_tree"])
     if (req.get("std_commit"), req.get("std_tree")) != want_std:
@@ -1423,6 +1700,39 @@ def retry_identity(inv, retry):
     if extra:
         problems.append(f"{label}: harnesses not listed for retry: {extra[:3]}")
     return problems
+
+
+def subset_identity(inv, subset, configs, rows):
+    """A subset invocation must belong to the request's census_subset: one of its configs, only
+    listed harnesses with their roles, and the census resources."""
+    label = f"{inv['source']}: {inv['name']}"
+    req = inv["request"] or {}
+    if not subset:
+        return [f"{label}: subset invocation, but the run request has no census_subset"]
+    problems = []
+    if req.get("config") not in subset.get("configs", []):
+        problems.append(f"{label}: config {req.get('config')} is not a subset config")
+    roles = subset_roles(subset)
+    wrong = [h["harness"] for h in req.get("harnesses", [])
+             if roles.get(h["harness"]) != h.get("role")]
+    if wrong:
+        problems.append(f"{label}: harnesses not listed in census_subset with that role: "
+                        f"{wrong[:3]}")
+    for key, want in resources(configs["census"]).items():
+        if req.get(key) != want:
+            problems.append(f"{label}: {key} {req.get(key)!r} != {want!r}")
+    return problems
+
+
+def subset_expected(subset, rows, configs):
+    """config -> {harness: (standard census partition, subset invocation, shard)}."""
+    positions = census_positions(rows, configs["census"]["partitions"])
+    out = {}
+    for job in subset_plan(subset, rows):
+        for name in job["harnesses"]:
+            out.setdefault(job["config"], {})[name] = (positions[name][0], job["id"],
+                                                       f"{job['shard']}/{job['shards']}")
+    return out
 
 
 PREV_FIELDS = ["prev_outcome", "prev_source", "prev_invocation", "prev_verification_time_s",
@@ -1545,7 +1855,11 @@ def cmd_aggregate(args):
                 spec.get("controls", [])
             if inv["retry"]:
                 wanted = list((spec.get("census_retry") or {}).get("harnesses", {}))
-            key = inv["config"] if inv["kind"] == "census" else inv["kani"]
+            if inv["subset"]:
+                wanted = (spec.get("census_subset") or {}).get("configs", [])
+            if inv["kind"] == "prcontrol":
+                wanted = (spec.get("pr_controls") or {}).get("configs", [])
+            key = inv["config"] if inv["kind"] in ("census", "prcontrol") else inv["kani"]
             if not spec.get("all") and key not in wanted:
                 ignored.append(f"{src['label']}: {inv['rel']}")
                 continue
@@ -1565,6 +1879,7 @@ def cmd_aggregate(args):
     shards_by_config, source_by_config, resources_by = {}, {}, {}
     requested, retried = {}, {}
     retry = ((request or {}).get("run") or {}).get("census_retry") if checked else None
+    subset = ((request or {}).get("run") or {}).get("census_subset") if checked else None
     for inv in included:
         req, summary = inv["request"], inv["summary"]
         if inv["rows"] is not None and summary is None:
@@ -1594,6 +1909,8 @@ def cmd_aggregate(args):
             own = invocation_identity(inv, configs, names)
             if inv["retry"]:
                 own += retry_identity(inv, retry)
+            if inv["subset"]:
+                own += subset_identity(inv, subset, configs, harness_rows)
             identity += own
             if own or source_problems.get(inv["source"]):
                 failed.setdefault(key, []).extend(own + source_problems[inv["source"]])
@@ -1615,7 +1932,8 @@ def cmd_aggregate(args):
             config = inv["config"]
             source_by_config.setdefault(config, inv["source"])
             if req:
-                shards_by_config[config] = int(req.get("shards", 1))
+                if not inv["subset"]:
+                    shards_by_config[config] = int(req.get("shards", 1))
                 for item in req.get("harnesses", []):
                     requested.setdefault((config, item["harness"]), []).append(key)
             entry = resources_by.setdefault(config, {"source": set(), "invocations": 0,
@@ -1626,7 +1944,8 @@ def cmd_aggregate(args):
             if req:
                 entry["jobs"].add(str(res["jobs"]))
                 entry["rss_cap_kib"].add(str(res["rss_cap_kib"]))
-                entry["shards"].add(str(req.get("shards", 1)))
+                entry["shards"].add(f"{req.get('shards', 1)} (subset)" if inv["subset"]
+                                    else str(req.get("shards", 1)))
                 entry["memguard"].add(str(req.get("memguard_min_available_kib") or "none"))
     coverage = {}
     for config in configs["configs"]:
@@ -1681,8 +2000,9 @@ def cmd_aggregate(args):
             if row.get("_retry"):
                 row["_retry_rejected"] = True
                 row["retry_status"] = "excluded: the run request has no census_retry"
+    expected = subset_expected(subset, harness_rows, configs) if subset else {}
     rows, problems = complete_census_rows(rows, summaries, configs, harness_rows,
-                                          shards_by_config, source_by_config)
+                                          shards_by_config, source_by_config, expected)
     problems = orphans + retry_notes + problems
     baseline = {}
     if args.baseline_a:
@@ -1712,6 +2032,8 @@ def cmd_aggregate(args):
                          "discover": s["spec"].get("discover"),
                          "retry": {c: len(n) for c, n in ((s["spec"].get("census_retry") or {})
                                                           .get("harnesses") or {}).items()},
+                         "subset": (s["spec"].get("census_subset") or {}).get("configs"),
+                         "pr_controls": (s["spec"].get("pr_controls") or {}).get("configs"),
                          "head_sha": s["spec"].get("head_sha")} for s in sources],
             "resources": {c: {k: (sorted(v) if isinstance(v, set) else v) for k, v in e.items()}
                           for c, e in resources_by.items()},
@@ -1719,7 +2041,13 @@ def cmd_aggregate(args):
                 "base_run_id": retry["base_run_id"], "outcomes": retry["outcomes"],
                 "listed": {c: len(n) for c, n in retry["harnesses"].items()},
                 "replaced": {c: sum(r["config"] == c for r in retry_rows)
-                             for c in retry["harnesses"]}}}
+                             for c in retry["harnesses"]}},
+            "harness_count": configs["std"]["harness_count"],
+            "subset": None if not subset else {
+                "configs": subset["configs"], "affected": len(subset["affected"]),
+                "anchors": len(subset["anchors"]), "size": len(subset_names(subset,
+                                                                             harness_rows))},
+            "pr_controls": ((request or {}).get("run") or {}).get("pr_controls")}
     write_json(os.path.join(args.out, "aggregate.json"), meta)
     with open(os.path.join(args.out, "SUMMARY.md"), "w", encoding="utf-8") as handle:
         handle.write(render_summary(rows, summaries, baseline, std_part, problems, meta))
@@ -1789,7 +2117,10 @@ def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
                          f"controls {', '.join(src['controls'] or []) or 'none'}; discovery "
                          f"{'yes' if src['discover'] else 'no'}"
                          + ("; retry " + ", ".join(f"{c} {n}" for c, n in src["retry"].items())
-                            if src.get("retry") else ""))
+                            if src.get("retry") else "")
+                         + ("; subset " + ", ".join(src["subset"]) if src.get("subset") else "")
+                         + ("; pr752 controls " + ", ".join(src["pr_controls"])
+                            if src.get("pr_controls") else ""))
         lines += ["", "## Cross-run identity", ""]
         if not meta.get("identity_checked"):
             lines.append("Not checked (no run request given).")
@@ -1803,8 +2134,14 @@ def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
             lines.append("FAILED:")
             lines += [f"- {p}" for p in meta["identity_problems"]]
         lines.append("")
-        lines.append("Harnesses requested per config (of 247): " + ", ".join(
-            f"{c} {n}" for c, n in sorted(meta.get("coverage", {}).items())))
+        lines.append(f"Harnesses requested per config (of {meta.get('harness_count', '?')}): "
+                     + ", ".join(f"{c} {n}" for c, n in sorted(meta.get("coverage", {}).items())))
+        if meta.get("subset"):
+            sub = meta["subset"]
+            lines.append(f"Subset configs {', '.join(sub['configs'])}: {sub['size']} harnesses "
+                         f"each ({sub['affected']} affected, {sub['anchors']} anchors); the "
+                         "rest of their rows comes from the previous census through "
+                         "`census.py carry`, not from this aggregate.")
         if meta.get("ignored"):
             lines += ["", f"Ignored artifacts (not selected for their source): "
                       f"{len(meta['ignored'])}"]
@@ -1870,12 +2207,356 @@ def render_summary(rows, summaries, baseline, std_part, problems=(), meta=None):
                          f"{v['outcome']} | {v['verdict']} | {v['n_failed']} | "
                          f"{v.get('all_failed_expected', '')} | {ids} | "
                          f"{v['failed_location']} |")
+    pr_rows = [s for s in summaries if s.get("pr_control")]
+    if pr_rows:
+        lines += ["", "## pr752 controls under kani_smallsort_controls", "",
+                  "Not census rows. MATCH: FAILED, and every failed check that is not an "
+                  "unsupported construct is the control's expected one.", "",
+                  "| Invocation | Identity | Control | Outcome | Verdict | Expected failed | "
+                  "Unsupported | Unexpected |", "| --- | --- | --- | --- | --- | ---: | ---: | --- |"]
+        for summary in sorted(pr_rows, key=lambda s: s["invocation"]):
+            for name, v in sorted(summary["pr_control"].items()):
+                unexpected = "; ".join(v.get("unexpected") or []).replace("|", "\\|")
+                lines.append(f"| {summary['invocation']} | "
+                             f"{'ok' if summary.get('identity_ok') else 'FAILED'} | {name} | "
+                             f"{v['outcome']} | {v['verdict']} | {v['n_expected']} | "
+                             f"{v['n_unsupported']} | {unexpected[:300]} |")
     lines += ["", "## Invocation problems", ""]
     for problem in problems:
         lines.append(f"- aggregate: {problem}")
     for summary in sorted(summaries, key=lambda s: (s["invocation"], s.get("source", ""))):
         if summary.get("problems"):
             lines.append(f"- {summary['invocation']}: " + "; ".join(summary["problems"]))
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------- carry
+
+CARRY_FIELDS = ["std_source", "row_origin", "carried_from", "n8_prev_config",
+                "n8_prev_outcome", "n8_prev_failed_id", "n8_prev_failed_location",
+                "n8_prev_verification_time_s", "n8_prev_kani_commit", "anchor_verdict"]
+ANCHOR_KEYS = ("bucket", "failed_id", "failed_class", "failed_description", "location")
+
+
+def relative_location(loc):
+    """`<checkout>/library/...:<line>` -> `library/...:<line>`."""
+    if not loc:
+        return ""
+    path, _, line = loc.rpartition(":")
+    if "library/" in path:
+        path = "library/" + path.split("library/", 1)[1]
+    return f"{path}:{line}"
+
+
+def map_location(loc, line_map):
+    """An old `file:line` at the new head: shifted by the hunks of line_map before it, or
+    `file:CHANGED(<old line>)` inside a changed hunk; other files keep their line."""
+    rel = relative_location(loc)
+    if not rel:
+        return rel
+    path, _, line = rel.rpartition(":")
+    hunks = line_map.get(path)
+    if hunks is None or not line.isdigit():
+        return rel
+    number, offset = int(line), 0
+    for old_start, old_count, new_start, new_count in sorted(hunks):
+        if old_count == 0:
+            if number <= old_start:
+                break
+            offset = new_start + new_count - (old_start + 1)
+        else:
+            if number < old_start:
+                break
+            if number < old_start + old_count:
+                return f"{path}:CHANGED({number})"
+            offset = new_start + new_count - (old_start + old_count)
+    return f"{path}:{number + offset}"
+
+
+def anchor_key(row, line_map=None):
+    loc = map_location(row.get("failed_location", ""), line_map) if line_map is not None else \
+        relative_location(row.get("failed_location", ""))
+    return {"bucket": summary_bucket(row), "failed_id": row.get("failed_id", ""),
+            "failed_class": row.get("failed_class", ""),
+            "failed_description": row.get("failed_description", ""), "location": loc}
+
+
+def cmd_carry(args):
+    """The N8 summary: this run's rows where it ran (full configs, subset harnesses, controls of
+    its Kani, pr752 controls) and the previous census rows everywhere else, each row with
+    std_source and row_origin. Exit 3 when an anchor differs from its previous row, 1 on any
+    identity problem, else 0."""
+    configs = load_configs(HERE)
+    rows = load_harnesses(HERE)
+    check_harness_list(configs, rows)
+    std, prev = configs["std"], configs["std"]["previous"]
+    problems, notes = [], []
+    prev_names = {r["harness"] for r in load_previous(configs, HERE)}
+    names = [r["harness"] for r in rows]
+    if not prev_names <= set(names):
+        problems.append(f"harnesses of {prev['commit'][:10]} missing on this head: "
+                        f"{sorted(prev_names - set(names))[:3]}")
+    request = load_json(args.request)
+    run = request.get("run") or {}
+    subset = run.get("census_subset") or {}
+    full = list(run.get("census_configs") or [])
+    sub_configs = list(subset.get("configs") or [])
+    listed = set(subset_names(subset, rows)) if subset else set()
+    anchors = [n for n in names if n in set(subset.get("anchors") or [])]
+    if subset:
+        problems += check_subset(subset, request, configs, rows)
+    old_csv = os.path.join(args.old, "ub-census.csv")
+    if file_sha256(old_csv) != prev["summary_csv_sha256"]:
+        problems.append(f"{old_csv}: SHA-256 differs from configs.json std.previous")
+    old_meta = load_json(os.path.join(args.old, "aggregate.json"))
+    if not old_meta.get("cross_run_ok"):
+        problems.append("previous aggregate: cross_run_ok is not true")
+    new_meta = load_json(os.path.join(args.new, "aggregate.json"))
+    if not new_meta.get("cross_run_ok"):
+        problems.append("this aggregate: cross_run_ok is not true: "
+                        + "; ".join(new_meta.get("identity_problems") or [])[:400])
+    old_rows, new_rows = read_csv(old_csv), read_csv(os.path.join(args.new, "ub-census.csv"))
+
+    def index(items, label):
+        out = {}
+        for r in items:
+            if r["partition"] == "0":
+                continue
+            key = (r["config"], r["harness"])
+            if key in out:
+                problems.append(f"{label}: two census rows for {key}")
+            out[key] = r
+        return out
+    old_census, new_census = index(old_rows, "previous"), index(new_rows, "this run")
+
+    line_map = prev["line_map"]
+    out, anchors_out, changed = [], [], []
+    for config, cfg in configs["configs"].items():
+        kani_commit, flags = configs["kani"][cfg["kani"]]["commit"], " ".join(cfg["flags"])
+        if config not in full and config not in sub_configs:
+            problems.append(f"{config}: neither a full nor a subset config of the run request")
+            continue
+        for name in names:
+            old = old_census.get((config, name))
+            if config in full or name in listed:
+                row = new_census.get((config, name))
+                if row is None:
+                    problems.append(f"{config} {name}: no row in this aggregate")
+                    continue
+                if row.get("identity_ok") not in ("true", "n/a"):
+                    problems.append(f"{config} {name}: this run's row failed identity")
+                row = dict(row, std_source=std["census_commit"], row_origin="this run",
+                           carried_from="")
+                prev_cfg = config if old is not None else ""
+                if old is None and cfg.get("replaces"):
+                    # A config with a new Kani (V2b) has no earlier row of its own; the
+                    # comparison columns show the row of the config it replaces.
+                    old, prev_cfg = old_census.get((cfg["replaces"], name)), cfg["replaces"]
+                if old is not None:
+                    row.update(n8_prev_config=prev_cfg, n8_prev_outcome=summary_bucket(old),
+                               n8_prev_failed_id=old.get("failed_id", ""),
+                               n8_prev_failed_location=map_location(old.get("failed_location",
+                                                                            ""), line_map),
+                               n8_prev_verification_time_s=old.get("verification_time_s", ""),
+                               n8_prev_kani_commit=old.get("kani_commit", ""))
+                    if summary_bucket(old) != summary_bucket(row):
+                        changed.append(row)
+                if config in sub_configs and name in anchors:
+                    base = old_census.get((config, name))
+                    if base is None:
+                        verdict, diff = "NO_PREVIOUS_ROW", ["no previous row"]
+                    else:
+                        was, now = anchor_key(base, line_map), anchor_key(row)
+                        diff = [f"{k}: {was[k]!r} -> {now[k]!r}" for k in ANCHOR_KEYS
+                                if was[k] != now[k]]
+                        verdict = "MATCH" if not diff else \
+                            "NO_RESULT" if summary_bucket(row) in ("NOT_RUN", "TIMEOUT", "OOM_CAP",
+                                                                   "OOM_GUARD", "OOM_OTHER",
+                                                                   "CRASH") else "MISMATCH"
+                    row["anchor_verdict"] = verdict
+                    anchors_out.append({"config": config, "harness": name, "verdict": verdict,
+                                        "diff": diff, "row": row, "base": base})
+                out.append(row)
+                continue
+            # Carried: the harness is unchanged on this head and the config ran a subset only.
+            if name not in prev_names:
+                problems.append(f"{config} {name}: new on this head and not rerun")
+                continue
+            if old is None:
+                problems.append(f"{config} {name}: no previous row to carry")
+                continue
+            bad = [f"{k} {old.get(k)!r}" for k, want in (
+                ("std_commit", prev["commit"]), ("kani_commit", kani_commit), ("flags", flags),
+                ("identity_ok", "true")) if old.get(k) != want]
+            if bad:
+                problems.append(f"{config} {name}: previous row has " + ", ".join(bad))
+                continue
+            out.append(dict(old, std_source=prev["commit"], row_origin="carried",
+                            carried_from=f"{old.get('source', '')}, census of "
+                            f"{prev['commit'][:10]}"))
+    # Controls: this run's (the control jobs of configs.json and the pr752 controls), and the
+    # previous control rows of every other Kani that this census still uses, unchanged.
+    for r in new_rows:
+        if r["partition"] == "0":
+            out.append(dict(r, std_source=r.get("std_commit", ""), row_origin="this run",
+                            carried_from=""))
+    controls_kani = set(configs["controls"]["jobs"])
+    for r in old_rows:
+        if r["partition"] != "0" or r["kani"] not in configs["kani"] or r["kani"] in controls_kani:
+            continue
+        if (r.get("std_commit"), r.get("kani_commit")) != (
+                prev["control_commit"], configs["kani"][r["kani"]]["commit"]):
+            problems.append(f"previous control {r['invocation']} {r['harness']}: Std "
+                            f"{r.get('std_commit')} Kani {r.get('kani_commit')}")
+            continue
+        out.append(dict(r, std_source=r.get("std_commit", ""), row_origin="carried",
+                        carried_from=f"{r.get('source', '')}, overlay of {prev['commit'][:10]}"))
+    if args.baseline_a:
+        with open(args.baseline_a, encoding="utf-8", newline="") as handle:
+            base_a = {rec["harness"]: rec for rec in csv.DictReader(handle, delimiter="\t")}
+        for r in out:
+            a = base_a.get(r["harness"], {})
+            r["a_outcome"], r["a_verification_time_s"] = (a.get("outcome", ""),
+                                                          a.get("verification_time_s", ""))
+    std_part = {r["harness"]: r.get("std_partition", "") for r in new_rows
+                if r["partition"] != "0" and r.get("std_partition")}
+    for r in out:
+        if r["partition"] != "0" and std_part.get(r["harness"]):
+            r["std_partition"] = std_part[r["harness"]]
+
+    old_summaries = load_json(os.path.join(args.old, "summaries.json"))
+    new_summaries = load_json(os.path.join(args.new, "summaries.json"))
+    summaries = [dict(s, carried=False) for s in new_summaries] + [
+        dict(s, carried=True) for s in old_summaries
+        if s.get("control") and s.get("kani") not in controls_kani
+        and s.get("kani") in configs["kani"]]
+    mismatched = [a for a in anchors_out if a["verdict"] != "MATCH"]
+    os.makedirs(args.out, exist_ok=True)
+    fields = list(dict.fromkeys(list(new_rows[0].keys() if new_rows else []) + CSV_FIELDS +
+                                ["source", "identity_ok", "std_partition", "a_outcome",
+                                 "a_verification_time_s"] + PREV_FIELDS + CARRY_FIELDS))
+    with open(os.path.join(args.out, "ub-census.csv"), "w", encoding="utf-8",
+              newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for row in sorted(out, key=lambda r: (r["partition"] == "0", r["config"], r["harness"],
+                                              r.get("invocation", ""))):
+            writer.writerow({k: row.get(k, "") for k in fields})
+    meta = {"schema": "ch8-ub-census-carry-v1", "proof_credit": "NONE",
+            "std": std["census_commit"], "previous_std": prev["commit"],
+            "previous_summary_csv_sha256": prev["summary_csv_sha256"],
+            "previous_harnesses_sha256": prev["harnesses_sha256"],
+            "harnesses_sha256": file_sha256(os.path.join(HERE, "harnesses.tsv")),
+            "full_configs": full, "subset_configs": sub_configs, "subset": sorted(listed),
+            "rows": {c: {"this run": sum(r["config"] == c and r["row_origin"] == "this run"
+                                         and r["partition"] != "0" for r in out),
+                         "carried": sum(r["config"] == c and r["row_origin"] == "carried"
+                                        and r["partition"] != "0" for r in out)}
+                     for c in configs["configs"]},
+            "anchors": [{k: a[k] for k in ("config", "harness", "verdict", "diff")}
+                        for a in anchors_out],
+            "anchors_ok": not mismatched, "problems": problems, "notes": notes,
+            "ok": not problems and not mismatched}
+    write_json(os.path.join(args.out, "carry.json"), meta)
+    write_json(os.path.join(args.out, "summaries.json"), summaries)
+    with open(os.path.join(args.out, "SUMMARY.md"), "w", encoding="utf-8") as handle:
+        handle.write(render_carry(out, summaries, meta, anchors_out, changed, configs))
+    print(json.dumps({"rows": meta["rows"], "anchors_ok": meta["anchors_ok"],
+                      "problems": len(problems)}, sort_keys=True))
+    for problem in problems:
+        print(f"carry: {problem}", file=sys.stderr)
+    for a in mismatched:
+        print(f"carry: anchor {a['config']} {a['harness']} {a['verdict']}: {a['diff']}",
+              file=sys.stderr)
+    return 3 if mismatched else 1 if problems else 0
+
+
+def render_carry(rows, summaries, meta, anchors, changed, configs):
+    census = [r for r in rows if r["partition"] != "0"]
+    short = lambda name: name.split("::verify::")[-1]  # noqa: E731
+    lines = [f"# SmallSort UB census on the N8 head {meta['std'][:10]}", "",
+             "Diagnostic, proof_credit=NONE. Each config has one row per harness of "
+             f"harnesses.tsv ({configs['std']['harness_count']}). `this run`: measured on "
+             f"{meta['std'][:10]}. `carried`: the row of the census of {meta['previous_std'][:10]}"
+             " for a harness whose checked code did not change; its std_source column names "
+             "that commit. OOM_CAP is the census RSS cap of that row (rss_cap_kib).", "",
+             "| Config | Kani | Rows this run | Rows carried | " + " | ".join(SUMMARY_COLUMNS)
+             + " | VT sum s |",
+             "| --- | --- | ---: | ---: | " + " | ".join("---:" for _ in SUMMARY_COLUMNS)
+             + " | ---: |"]
+    for config in configs["configs"]:
+        sel = [r for r in census if r["config"] == config]
+        lines.append(f"| {config} | {configs['configs'][config]['kani']} | "
+                     f"{meta['rows'][config]['this run']} | {meta['rows'][config]['carried']} | "
+                     + " | ".join(str(sum(summary_bucket(r) == c for r in sel))
+                                  for c in SUMMARY_COLUMNS)
+                     + f" | {sum(float(r['verification_time_s'] or 0) for r in sel):.1f} |")
+    lines += ["", "## Carry checks", ""]
+    if meta["problems"]:
+        lines += ["FAILED:"] + [f"- {p}" for p in meta["problems"]]
+    else:
+        lines.append(f"OK: the previous summary has SHA-256 {meta['previous_summary_csv_sha256']}"
+                     " and passed its cross-run identity; the previous harness list has SHA-256 "
+                     f"{meta['previous_harnesses_sha256']} and is contained in this one "
+                     f"({meta['harnesses_sha256']}); every carried row names Std "
+                     f"{meta['previous_std'][:10]}, the Kani commit and flags of its config and "
+                     "passed identity; every harness new on this head was rerun.")
+    lines += ["", "## Anchors", "", "Unchanged harnesses rerun on this head. MATCH: same outcome "
+              "and the same first failed check (id, class, description, and location after the "
+              "line map of configs.json). Anything else stops the comparison.", "",
+              "| Config | Harness | Verdict | Before | After | First failed check | Location | "
+              "VT before s | VT after s | Properties before / after |",
+              "| --- | --- | --- | --- | --- | --- | --- | ---: | ---: | --- |"]
+    for a in anchors:
+        r, b = a["row"], a["base"] or {}
+        lines.append(f"| {a['config']} | `{short(a['harness'])}` | {a['verdict']} | "
+                     f"{summary_bucket(b) if b else ''} | {summary_bucket(r)} | "
+                     f"{r.get('failed_id', '')[:90]} | {relative_location(r.get('failed_location'))}"
+                     f" | {b.get('verification_time_s', '')} | {r.get('verification_time_s', '')}"
+                     f" | {b.get('n_properties', '')} / {r.get('n_properties', '')} |")
+        for d in a["diff"]:
+            lines.append(f"|  | | | | | {d[:200].replace('|', '/')} | | | | |")
+    lines += ["", "## Rows measured on this head", "",
+              "| Config | Harness | Role | Before | After | First failed check | Location | VT s |"
+              " Peak GiB |", "| --- | --- | --- | --- | --- | --- | --- | ---: | ---: |"]
+    for r in sorted((r for r in census if r["row_origin"] == "this run" and r.get("role")),
+                    key=lambda r: (r["config"], r["role"], r["harness"])):
+        lines.append(f"| {r['config']} | `{short(r['harness'])}` | {r['role']} | "
+                     f"{r.get('n8_prev_outcome', '')} | {summary_bucket(r)} | "
+                     f"{(r.get('failed_id', '') + ' ' + r.get('failed_description', ''))[:120]}"
+                     .replace("|", "/") + f" | {relative_location(r.get('failed_location'))} | "
+                     f"{r.get('verification_time_s', '')} | {gib([r.get('cbmc_peak_rss_kib')])} |")
+    lines += ["", "## Outcome changes against the previous census", "",
+              "Rows of this run whose outcome differs from the row of the same harness in the "
+              "previous census (for a full config with a new Kani: the config it replaces).", "",
+              "| Config | Was config | Harness | Before | After | VT before s | VT after s |",
+              "| --- | --- | --- | --- | --- | ---: | ---: |"]
+    for r in sorted(changed, key=lambda r: (r["config"], r["harness"])):
+        lines.append(f"| {r['config']} | {r['n8_prev_config']} | `{short(r['harness'])}` | "
+                     f"{r['n8_prev_outcome']} | {summary_bucket(r)} | "
+                     f"{r['n8_prev_verification_time_s']} | {r['verification_time_s']} |")
+    lines += ["", "## Controls", "", "| Invocation | Origin | Root | Outcome | Verdict | "
+              "Failed checks | Location |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for s in sorted(summaries, key=lambda s: (s["invocation"], s.get("source", ""))):
+        for root, v in sorted((s.get("control") or {}).items()):
+            ids = ", ".join(i.split("::")[-1] for i in v.get("failed_ids") or [])
+            lines.append(f"| {s['invocation']} | {'carried' if s.get('carried') else 'this run'}"
+                         f" | {root} | {v['outcome']} | {v['verdict']} | {ids} | "
+                         f"{relative_location(v.get('failed_location'))} |")
+    for s in sorted(summaries, key=lambda s: s["invocation"]):
+        for name, v in sorted((s.get("pr_control") or {}).items()):
+            lines.append(f"| {s['invocation']} | this run | {name} | {v['outcome']} | "
+                         f"{v['verdict']} | {v['n_expected']} expected, {v['n_unsupported']} "
+                         f"unsupported | {relative_location(v.get('failed_location'))} |")
+    lines += ["", "## Not VERIFIED", "", "| Config | Origin | Harness | Outcome | First failed "
+              "check | Location | VT s |", "| --- | --- | --- | --- | --- | --- | ---: |"]
+    for r in sorted(census, key=lambda r: (r["config"], r["harness"])):
+        if r["outcome"] != "VERIFIED":
+            desc = (r["failed_id"] + " " + r["failed_description"]).strip().replace("|", "\\|")
+            lines.append(f"| {r['config']} | {r['row_origin']} | `{short(r['harness'])}` | "
+                         f"{summary_bucket(r)} | {desc[:160]} | "
+                         f"{relative_location(r['failed_location'])} | "
+                         f"{r['verification_time_s']} |")
     return "\n".join(lines) + "\n"
 
 
@@ -1888,7 +2569,12 @@ def main(argv=None):
     p.add_argument("--shard", type=int, default=1)
     p.add_argument("--retry-shard", type=int, default=None,
                    help="prepare retry job <config>-r<k> from --request's run.census_retry")
-    p.add_argument("--request", default="", help="RUN-REQUEST.json, for --retry-shard")
+    p.add_argument("--subset-shard", type=int, default=None,
+                   help="prepare subset job <config>-s<k> from --request's run.census_subset")
+    p.add_argument("--pr-controls", action="store_true",
+                   help="prepare <config>-prc, the pr752 controls of configs.json under their cfg")
+    p.add_argument("--request", default="", help="RUN-REQUEST.json, for --retry-shard, "
+                   "--subset-shard and --pr-controls")
     p.add_argument("--std", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_prepare)
@@ -1936,6 +2622,13 @@ def main(argv=None):
                    "of each reused run")
     p.add_argument("--run-id", default="", help="this run's id, for the source labels")
     p.set_defaults(func=cmd_aggregate)
+    p = sub.add_parser("carry")
+    p.add_argument("--new", required=True, help="aggregate output of this run")
+    p.add_argument("--old", required=True, help="final summary dir of the previous census")
+    p.add_argument("--request", required=True, help="RUN-REQUEST.json of this run")
+    p.add_argument("--baseline-a", default="", help="a.tsv of this head, for every row")
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_carry)
     args = parser.parse_args(argv)
     try:
         return args.func(args)
