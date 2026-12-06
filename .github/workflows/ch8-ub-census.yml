@@ -1,0 +1,324 @@
+# UB-class census of the SmallSort harnesses (Challenge 8, data for verify-rust-std 733).
+# Diagnostic only, proof_credit=NONE. Runs only on the census branch, when the trigger commit
+# changes ch8-ub-census/RUN-REQUEST.json and the gate accepts it. RUN-REQUEST.json names
+# explicitly which census configs, control jobs and discovery this run executes ("run") and
+# which come from earlier runs of this workflow ("reuse"); the jobs not named do not start.
+# "run.census_retry" reruns an explicit list of rows of one reused run with resources of its
+# own (jobs <config>-r<k>); the aggregate replaces exactly those rows.
+# Every Kani invocation goes through the organizers' scripts/run-kani.sh; see
+# ch8-ub-census/run-invocation.sh.
+name: CH8 UB census
+
+on:
+  push:
+    branches: ['ci/ch8-ub-census-20261202']
+    paths: ['ch8-ub-census/RUN-REQUEST.json']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ch8-ub-census
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  STD_CENSUS_SHA: 791b83df97499363218aac418cc6055f3856a812
+  STD_CONTROL_SHA: 0c101b2d3974ae57b4a3005d22c51a06b6ca09e8
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      census_matrix: ${{ steps.gate.outputs.census_matrix }}
+      census_count: ${{ steps.gate.outputs.census_count }}
+      controls: ${{ steps.gate.outputs.controls }}
+      controls_count: ${{ steps.gate.outputs.controls_count }}
+      discover: ${{ steps.gate.outputs.discover }}
+    steps:
+      - name: Checkout census branch
+        uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Check the run request and select the jobs
+        id: gate
+        run: |
+          python3 -I ctl/ch8-ub-census/census.py gate --ref "$GITHUB_REF" \
+            --github-output "$GITHUB_OUTPUT"
+
+  discover:
+    name: Discover (kani list on the pin)
+    needs: gate
+    if: needs.gate.outputs.discover == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Remove unnecessary software to free up disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup
+          df -h
+      - name: Checkout census branch
+        uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Checkout Std census commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.STD_CENSUS_SHA }}
+          path: head
+          submodules: true
+      - name: Install jq
+        run: sudo apt-get install -y jq
+      - name: Record Std identity
+        run: |
+          mkdir -p "$RUNNER_TEMP/discover"
+          python3 -I ctl/ch8-ub-census/census.py std-identity --std head --kind census \
+            --out "$RUNNER_TEMP/discover"
+      - name: Build the pinned Kani and list harnesses with run-kani.sh
+        timeout-minutes: 120
+        run: |
+          set -o pipefail
+          head/scripts/run-kani.sh --path "$GITHUB_WORKSPACE/head" --run list 2>&1 \
+            | python3 -I ctl/ch8-ub-census/census.py stamp | tee "$RUNNER_TEMP/discover/list.log"
+      - name: JSON list with the command run-kani.sh uses for partitions
+        timeout-minutes: 30
+        working-directory: head
+        run: |
+          unstable_args=$(sed -n 's/^unstable_args="\(.*\)"$/\1/p' scripts/run-kani.sh)
+          test -n "$unstable_args"
+          echo "kani list $unstable_args ./library --std --format json"
+          # shellcheck disable=SC2086
+          ./kani_build/scripts/kani list $unstable_args ./library --std --format json
+          cp kani-list.json kani-list.md "$RUNNER_TEMP/discover/"
+      - name: Compare with harnesses.tsv
+        run: |
+          python3 -I ctl/ch8-ub-census/census.py discover --list "$RUNNER_TEMP/discover/kani-list.json" \
+            --workers 4 --out "$RUNNER_TEMP/discover"
+      - name: Upload discovery
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ub-census-discover
+          path: ${{ runner.temp }}/discover
+          retention-days: 30
+
+  census:
+    name: Census ${{ matrix.id }}
+    needs: gate
+    if: needs.gate.outputs.census_count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      # {config, partition, shard, id, mode} for each selected config, partition and shard
+      # (mode census), or for each shard of a retry list (mode retry, partition 0).
+      matrix: ${{ fromJSON(needs.gate.outputs.census_matrix) }}
+    steps:
+      - name: Remove unnecessary software to free up disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup
+          df -h
+      - name: Checkout census branch
+        uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Checkout Std census commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.STD_CENSUS_SHA }}
+          path: head
+          submodules: true
+      - name: Install jq
+        run: sudo apt-get install -y jq
+      - name: Prepare the invocation
+        run: |
+          out="$RUNNER_TEMP/census/${{ matrix.id }}"
+          mkdir -p "$out"
+          python3 -I ctl/ch8-ub-census/census.py std-identity --std head --kind census --out "$out"
+          if [[ "${{ matrix.mode }}" == retry ]]; then
+            python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
+              --retry-shard "${{ matrix.shard }}" \
+              --request ctl/ch8-ub-census/RUN-REQUEST.json --std head --out "$out"
+          else
+            python3 -I ctl/ch8-ub-census/census.py prepare --config "${{ matrix.config }}" \
+              --partition "${{ matrix.partition }}" --shard "${{ matrix.shard }}" --std head \
+              --out "$out"
+          fi
+          test "$(jq -r .invocation "$out/request.json")" = "${{ matrix.id }}"
+          { nproc; free -m; df -h /; uname -a; echo "ImageVersion=$ImageVersion"; } > "$out/runner.txt"
+          mkdir -p "$RUNNER_TEMP/shim"
+          install -m 0755 ctl/ch8-ub-census/cbmc_wrap.py "$RUNNER_TEMP/shim/cbmc"
+          echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+      - name: Run Kani through run-kani.sh
+        timeout-minutes: 320
+        run: |
+          bash ctl/ch8-ub-census/run-invocation.sh head "$RUNNER_TEMP/census/${{ matrix.id }}"
+      - name: Collect
+        if: always()
+        run: |
+          python3 -I ctl/ch8-ub-census/census.py collect \
+            --out "$RUNNER_TEMP/census/${{ matrix.id }}" \
+            --metadata-root head/target --kani-dir head/kani_build
+      - name: Pack per-harness output files
+        if: always()
+        run: bash ctl/ch8-ub-census/pack-outputs.sh "$RUNNER_TEMP/census"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ub-census-${{ matrix.id }}
+          # Kani's per-harness files are named after the harness path with `::`, which
+          # upload-artifact rejects; they travel as result_output_dir.tar.gz instead.
+          path: |
+            ${{ runner.temp }}/census
+            !${{ runner.temp }}/census/**/result_output_dir/**
+          retention-days: 30
+      - name: Identity and completeness
+        run: |
+          s="$RUNNER_TEMP/census/${{ matrix.id }}/summary.json"
+          jq '{identity_ok, export_present, counts, problems, warnings, resources,
+               memguard_kills, memguard_orphan_kills, min_mem_available_kib}' "$s"
+          jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"
+                 and .counts.NOT_RUN == 0' "$s" > /dev/null
+
+  controls:
+    name: Controls ${{ matrix.kani }}
+    needs: gate
+    if: needs.gate.outputs.controls_count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        kani: ${{ fromJSON(needs.gate.outputs.controls) }}
+    steps:
+      - name: Remove unnecessary software to free up disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup
+          df -h
+      - name: Checkout census branch
+        uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Checkout Std control commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.STD_CONTROL_SHA }}
+          path: head
+          submodules: true
+          fetch-depth: 2
+      - name: Install jq
+        run: sudo apt-get install -y jq
+      - name: Prepare the invocations
+        run: |
+          out="$RUNNER_TEMP/census/controls-${{ matrix.kani }}"
+          mkdir -p "$out"
+          python3 -I ctl/ch8-ub-census/census.py std-identity --std head --kind control --out "$out"
+          python3 -I ctl/ch8-ub-census/census.py control --kani "${{ matrix.kani }}" \
+            --std head --out "$out"
+          { nproc; free -m; df -h /; uname -a; echo "ImageVersion=$ImageVersion"; } > "$out/runner.txt"
+          mkdir -p "$RUNNER_TEMP/shim"
+          install -m 0755 ctl/ch8-ub-census/cbmc_wrap.py "$RUNNER_TEMP/shim/cbmc"
+          echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+      - name: Run the OFF and ON invocations through run-kani.sh
+        timeout-minutes: 220
+        run: |
+          out="$RUNNER_TEMP/census/controls-${{ matrix.kani }}"
+          while read -r id; do
+            cp "$out/std.json" "$out/$id/std.json"
+            bash ctl/ch8-ub-census/run-invocation.sh head "$out/$id"
+            python3 -I ctl/ch8-ub-census/census.py collect --out "$out/$id" \
+              --metadata-root head/target --kani-dir head/kani_build || true
+          done < "$out/invocations.txt"
+      - name: Collect invocations cut by a timeout
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/census/controls-${{ matrix.kani }}"
+          while read -r id; do
+            if [[ -f "$out/$id/request.json" && ! -f "$out/$id/summary.json" ]]; then
+              cp "$out/std.json" "$out/$id/std.json" 2>/dev/null || true
+              python3 -I ctl/ch8-ub-census/census.py collect --out "$out/$id" \
+                --metadata-root head/target --kani-dir head/kani_build || true
+            fi
+          done < "$out/invocations.txt"
+      - name: Pack per-harness output files
+        if: always()
+        run: bash ctl/ch8-ub-census/pack-outputs.sh "$RUNNER_TEMP/census"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ub-census-controls-${{ matrix.kani }}
+          # Kani's per-harness files are named after the harness path with `::`, which
+          # upload-artifact rejects; they travel as result_output_dir.tar.gz instead.
+          path: |
+            ${{ runner.temp }}/census
+            !${{ runner.temp }}/census/**/result_output_dir/**
+          retention-days: 30
+      - name: Identity and completeness
+        run: |
+          out="$RUNNER_TEMP/census/controls-${{ matrix.kani }}"
+          ok=0
+          while read -r id; do
+            jq -c '{invocation, identity_ok, export_present, control}' "$out/$id/summary.json" || ok=1
+            jq -e '.identity_ok and .export_present and .export_run_state == "COMPLETE"' \
+              "$out/$id/summary.json" > /dev/null || ok=1
+          done < "$out/invocations.txt"
+          exit "$ok"
+
+  aggregate:
+    name: Aggregate
+    needs: [gate, discover, census, controls]
+    if: always() && needs.gate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout census branch
+        uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Download job results of this run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ub-census-*
+          path: ${{ runner.temp }}/in
+      - name: Download results of the reused runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/reuse"
+          for id in $(jq -r '.reuse[].run_id' ctl/ch8-ub-census/RUN-REQUEST.json); do
+            mkdir -p "$RUNNER_TEMP/reuse/$id"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" \
+              --jq '{id, head_sha, head_branch, path, event, status, conclusion, run_attempt}' \
+              > "$RUNNER_TEMP/reuse/$id/run.json"
+            cat "$RUNNER_TEMP/reuse/$id/run.json"
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'ub-census-*' \
+              -D "$RUNNER_TEMP/reuse/$id/artifacts"
+          done
+      - name: Aggregate this run and the reused runs
+        run: |
+          rc=0
+          python3 -I ctl/ch8-ub-census/census.py aggregate --input "$RUNNER_TEMP/in" \
+            --request ctl/ch8-ub-census/RUN-REQUEST.json --reuse-root "$RUNNER_TEMP/reuse" \
+            --run-id "$GITHUB_RUN_ID" --out "$RUNNER_TEMP/summary" || rc=$?
+          cat "$RUNNER_TEMP/summary/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+      - name: Upload summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ub-census-summary
+          path: ${{ runner.temp }}/summary
+          retention-days: 30

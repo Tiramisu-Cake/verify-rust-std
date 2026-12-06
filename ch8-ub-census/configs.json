@@ -1,0 +1,118 @@
+{
+  "schema": "ch8-ub-census-v1",
+  "proof_credit": "NONE",
+  "std": {
+    "repository": "Tiramisu-Cake/verify-rust-std",
+    "census_commit": "791b83df97499363218aac418cc6055f3856a812",
+    "census_tree": "ee5ae2e4d5d2166943cb3b50957faad7e2b4a7b6",
+    "control_commit": "0c101b2d3974ae57b4a3005d22c51a06b6ca09e8",
+    "control_tree": "21a67bba2bd13b2e9ee0f2517db7b7143c559b96",
+    "control_delta": [
+      ":100644 100644 73e28985803ad6999e76395819df29fda6300c26 cf877cca93200dde961c677e0e6742f47f408cac M\tlibrary/core/src/slice/sort/shared/smallsort.rs",
+      ":000000 100644 0000000000000000000000000000000000000000 be89758eb1b975b337b1be7cbab0325044f0ce80 A\tlibrary/core/src/slice/sort/shared/smallsort/ub_census.rs"
+    ],
+    "control_file": "library/core/src/slice/sort/shared/smallsort/ub_census.rs",
+    "harness_count": 247,
+    "harness_prefix": "slice::sort::shared::smallsort::"
+  },
+  "kani": {
+    "pin": {
+      "label": "Kani 87c87010ed (organizer pin)",
+      "repo": "https://github.com/model-checking/kani.git",
+      "commit": "87c87010eda7797d7fa14033ca68bcbe17184a63",
+      "tree": "dc193aee93e8b6f2764ae49705337d62e5611540",
+      "use_std_toml": true
+    },
+    "v1": {
+      "label": "Kani main 8c6dba5935 with nightly-2026-11-21",
+      "repo": "https://github.com/Tiramisu-Cake/kani.git",
+      "branch": "ch8-ub-census/v1",
+      "commit": "4caf097d845ae8b859a18c4327b3694efd6f743a",
+      "tree": "082872b48f061601c75aa8576963ee563b2198dd",
+      "parents": ["8c6dba5935e8b37a905145c57572d1b67489bae2"],
+      "use_std_toml": false
+    },
+    "v2": {
+      "label": "Kani main 8c6dba5935 with nightly-2026-11-21 plus kani5234 and kani5235",
+      "repo": "https://github.com/Tiramisu-Cake/kani.git",
+      "branch": "ch8-ub-census/v2",
+      "commit": "59ef3a579c279b60b43831ad1095fd29b80087f6",
+      "tree": "653c48f2c1f89b537bb7175fb40271185f9924c7",
+      "parents": [
+        "4caf097d845ae8b859a18c4327b3694efd6f743a",
+        "31edb353c5bbc5b04f7db478a172d360e7f74a50",
+        "3920b8659de4a1e54a3542636b1ebddbbba40951"
+      ],
+      "use_std_toml": false
+    },
+    "u2": {
+      "label": "kani5196 head 1c6e63b1f7 with nightly-2026-11-21",
+      "repo": "https://github.com/Tiramisu-Cake/kani.git",
+      "branch": "ch8-ub-census/u2",
+      "commit": "b66a0ebef349d092f381c4f5a1048c6e3641e242",
+      "tree": "1a7ae86bee3fa4100b3e1d3c70611ee36d0f8d4a",
+      "parents": ["1c6e63b1f786612b7302df6c94abe5248906de12"],
+      "use_std_toml": false
+    }
+  },
+  "configs": {
+    "U": {"kani": "pin", "flags": ["-Z", "uninit-checks"], "ub_class": "uninit"},
+    "V0": {"kani": "pin", "flags": ["-Z", "valid-value-checks"], "ub_class": "validity"},
+    "V1": {"kani": "v1", "flags": ["-Z", "valid-value-checks"], "ub_class": "validity"},
+    "V2": {"kani": "v2", "flags": ["-Z", "valid-value-checks"], "ub_class": "validity"},
+    "U2": {"kani": "u2", "flags": ["-Z", "uninit-checks"], "ub_class": "uninit"}
+  },
+  "census": {
+    "partitions": 4,
+    "assignment": "round-robin over harnesses.tsv order: partition = index mod 4 + 1",
+    "shards": 2,
+    "shard_assignment": "within a partition, by position in its harnesses.tsv order: shard = position mod shards + 1",
+    "jobs": 2,
+    "harness_timeout": "600s",
+    "rss_cap_kib": 6291456,
+    "runner_cap_budget_kib": 12582912,
+    "runner_cap_budget_single_kib": 13631488,
+    "runner_cap_budget_note": "ceiling on jobs x rss_cap_kib of one invocation (here or in run.census_retry.resources), of the runner's 15 GiB available: 12 GiB for --jobs >= 2 (several CBMC plus kani-driver and goto-instrument side by side), 13 GiB only for --jobs=1 (one CBMC at a time); the memguard floor of 1 GiB covers the rest. Attempt 1 died at 2 x 13 GiB",
+    "memguard_min_available_kib": 1048576,
+    "attempt1": {
+      "run_id": 46909974898,
+      "note": "all five configs ran unsharded with jobs 2, rss_cap_kib 13631488 and no memguard; every invocation's request.json records what it ran with"
+    },
+    "attempt2": {
+      "run_id": 46932516397,
+      "note": "U and U2 in 4 partitions x 2 shards with jobs 2, rss_cap_kib 6291456 and memguard 1048576; attempt 3 reruns its OOM_CAP, OOM_GUARD and TIMEOUT rows through run.census_retry"
+    }
+  },
+  "controls": {
+    "roots": {
+      "valid_pos": {"harness": "slice::sort::shared::smallsort::ub_census::valid_char_stable_n09", "class": "validity", "mutant": false},
+      "valid_mut": {"harness": "slice::sort::shared::smallsort::ub_census::valid_char_stable_n09_corrupt", "class": "validity", "mutant": true},
+      "uninit_pos": {"harness": "slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04", "class": "uninit", "mutant": false},
+      "uninit_mut": {"harness": "slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04_unwritten", "class": "uninit", "mutant": true}
+    },
+    "read_markers": {"validity": "// ub-census-read: valid", "uninit": "// ub-census-read: uninit"},
+    "expected_checks": {
+      "validity": {"class": "safety_check", "description": "^Undefined Behavior: Invalid value of type "},
+      "uninit": {"class": "safety_check", "description": "^Undefined Behavior: Reading from an uninitialized pointer of type "}
+    },
+    "jobs": {
+      "pin": [
+        {"id": "pin-off", "flags": [], "roots": ["valid_pos", "valid_mut", "uninit_pos", "uninit_mut"]},
+        {"id": "pin-U", "config": "U", "roots": ["uninit_pos", "uninit_mut"]},
+        {"id": "pin-V0", "config": "V0", "roots": ["valid_pos", "valid_mut"]}
+      ],
+      "v1": [
+        {"id": "v1-off", "flags": [], "roots": ["valid_pos", "valid_mut"]},
+        {"id": "v1-V1", "config": "V1", "roots": ["valid_pos", "valid_mut"]}
+      ],
+      "v2": [
+        {"id": "v2-off", "flags": [], "roots": ["valid_pos", "valid_mut"]},
+        {"id": "v2-V2", "config": "V2", "roots": ["valid_pos", "valid_mut"]}
+      ],
+      "u2": [
+        {"id": "u2-off", "flags": [], "roots": ["uninit_pos", "uninit_mut"]},
+        {"id": "u2-U2", "config": "U2", "roots": ["uninit_pos", "uninit_mut"]}
+      ]
+    }
+  }
+}
