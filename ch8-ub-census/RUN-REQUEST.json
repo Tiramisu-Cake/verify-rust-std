@@ -1,65 +1,32 @@
 {
   "attempt": 0,
-  "branch": "ci/ch8-ub-census-20261206",
+  "branch": "ci/ch8-ub-census-20261208",
   "go": false,
   "inputs_sha256": {
-    "../.github/workflows/ch8-ub-census.yml": "daa77f00eb9eb77aa924de874d2fe7eb730e7043a3d43a1e1e363766fb3615d6",
+    "../.github/workflows/ch8-ub-census.yml": "356deb7de07b3826a2bf1d4a63c5b69b1d52f6b9ab0fa1f273332182a165d84d",
     "cbmc_wrap.py": "b51ec03ed44d5cd4ae7e1ba796846a371001c601932ee6c094f8b89fea48e4d1",
     "census.py": "889314fc30e905ee41ce6aa7ae5770553c44536079680908a387753cf830e632",
-    "configs.json": "77e0932c3d4bfe015501333393a59e28d59223292d098f95a48bf832c00d7f10",
+    "configs.json": "229128fbee5532b670936ec39bcd1f587a173b92884be44a99bc4c5682a84324",
     "harnesses.tsv": "b7c28233bd183505eda88ae0efadd2889e1eeaba98ec640844f06f43f135d7ff",
-    "known-issues.json": "ca0c83cbaa8b44131f83bed781609682d16d33397330203c2479bf8b2e35907e",
+    "known-issues.json": "51bb614cbf77f6d280988fd3c447da8ec93fefa6e6648fc56c6c1eb653fbbcc3",
     "pack-outputs.sh": "c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2",
     "previous/harnesses-791b83df97.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
     "run-invocation.sh": "f31e161ea5145619f38d1e92065d48a48b31e88103ca9dda21c688b2bdf28357"
   },
-  "note": "UB census on the N8 head ba127f03ae. Runs V2b (Kani V1 plus the reviewed kani5234 and kani5235 heads) on all 255 harnesses, U, V0, V1 and U2 on the 11 harnesses whose checked code changed and 5 unchanged anchors, the v2b controls on overlay 14ac8cfc3a, the pr752 controls rejects_insert_tail_equal_begin_u64 and n8_fallback_corrupt_low_bit under kani_smallsort_controls for every config, and the discovery on the pin; every invocation --jobs=1, 13 GiB RSS cap per CBMC process group, memguard 1 GiB, timeout 600 s. Nothing is reused here: census.py carry adds the rows of the census of 791b83df97 for the unchanged harnesses offline, each marked with its Std commit. The trigger commit changes only go to true and attempt to 1. proof_credit=NONE.",
+  "note": "UB census U3 on the N8 head ba127f03ae: Kani main at the merge of the nested union support for uninit checks (20b7531064) on the organizer nightly-2026-11-21, -Z uninit-checks, all 255 harnesses in 4 partitions x 3 shards; the u3 controls (u3-off, u3-U3) on overlay 14ac8cfc3a; the pr752 controls rejects_insert_tail_equal_begin_u64 and n8_fallback_corrupt_low_bit under kani_smallsort_controls; the discovery on the pin; every invocation --jobs=1, 13 GiB RSS cap per CBMC process group, memguard 1 GiB, timeout 600 s. Nothing is reused or carried. The trigger commit changes only go to true and attempt to 1. proof_credit=NONE.",
   "proof_credit": "NONE",
   "reuse": [],
   "run": {
     "census_configs": [
-      "V2b"
+      "U3"
     ],
-    "census_subset": {
-      "affected": [
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_fallback_original",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r1_check",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r2_check",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r3_check",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r4_check",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r5_check",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r6_check",
-        "slice::sort::shared::smallsort::verify::fallback_n8::n8_leaf_r7_check",
-        "slice::sort::shared::smallsort::verify::helper_contracts::insert_tail_safety_u64_tail1_to4_backing5",
-        "slice::sort::shared::smallsort::verify::insert_tail_contracts::insert_tail_safety_u64_backing17_tail1_to7",
-        "slice::sort::shared::smallsort::verify::insert_tail_contracts::insert_tail_safety_u64_backing17_tail8_to15"
-      ],
-      "anchors": [
-        "slice::sort::shared::smallsort::verify::helper_contracts::insertion_safety_u64_len2",
-        "slice::sort::shared::smallsort::verify::merge::drop_fallback_drop_count_n8",
-        "slice::sort::shared::smallsort::verify::merge::fallback_sorted_permutation_u64_n7",
-        "slice::sort::shared::smallsort::verify::network::network_correctness_u8_n10",
-        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n0_to2"
-      ],
-      "configs": [
-        "U",
-        "V0",
-        "V1",
-        "U2"
-      ],
-      "shard_size": 8
-    },
     "controls": [
-      "v2b"
+      "u3"
     ],
     "discover": true,
     "pr_controls": {
       "configs": [
-        "U",
-        "V0",
-        "V1",
-        "V2b",
-        "U2"
+        "U3"
       ]
     }
   },

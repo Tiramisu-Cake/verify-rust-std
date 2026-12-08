@@ -83,78 +83,22 @@
       "tree": "dc193aee93e8b6f2764ae49705337d62e5611540",
       "use_std_toml": true
     },
-    "v1": {
-      "label": "Kani main 8c6dba5935 with nightly-2026-11-21",
+    "u3": {
+      "label": "Kani main 20b7531064 (merge of the nested union support for uninit checks) with nightly-2026-11-21",
       "repo": "https://github.com/Tiramisu-Cake/kani.git",
-      "branch": "ch8-ub-census/v1",
-      "commit": "4caf097d845ae8b859a18c4327b3694efd6f743a",
-      "tree": "082872b48f061601c75aa8576963ee563b2198dd",
+      "branch": "ch8-ub-census/u3-20261208",
+      "commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
       "parents": [
-        "8c6dba5935e8b37a905145c57572d1b67489bae2"
+        "20b7531064c933d46d9a3c877c425bf7769f4884"
       ],
-      "use_std_toml": false
-    },
-    "u2": {
-      "label": "kani5196 head 1c6e63b1f7 with nightly-2026-11-21",
-      "repo": "https://github.com/Tiramisu-Cake/kani.git",
-      "branch": "ch8-ub-census/u2",
-      "commit": "b66a0ebef349d092f381c4f5a1048c6e3641e242",
-      "tree": "1a7ae86bee3fa4100b3e1d3c70611ee36d0f8d4a",
-      "parents": [
-        "1c6e63b1f786612b7302df6c94abe5248906de12"
-      ],
-      "use_std_toml": false
-    },
-    "v2b": {
-      "label": "Kani main 8c6dba5935 with nightly-2026-11-21 plus the reviewed kani5234 head 48bb291524 and kani5235 head 7669852f4d",
-      "repo": "https://github.com/Tiramisu-Cake/kani.git",
-      "branch": "ch8-ub-census/v2b-20261206",
-      "commit": "d712dc78802392b35eab554bb65feed046a9437d",
-      "tree": "5dd88b550f2ded4997afed0bd51f3b761784d5de",
-      "parents": [
-        "4caf097d845ae8b859a18c4327b3694efd6f743a",
-        "48bb291524c226ade850f8b39fa34c44ac742396",
-        "7669852f4d381ff5447f1bb26b8e564bb3ce5935"
-      ],
+      "upstream_note": "parent is upstream model-checking/kani main at the merge of the uninit nested-unions PR; the only path changed is rust-toolchain.toml, byte for byte the organizer pin's (nightly-2026-11-21), as in v1; upstream main 2ab619d529 of 2026-12-08 differs from the parent only in Z3_VERSION of kani-dependencies, which only the macOS setup reads",
       "use_std_toml": false
     }
   },
   "configs": {
-    "U": {
-      "kani": "pin",
-      "flags": [
-        "-Z",
-        "uninit-checks"
-      ],
-      "ub_class": "uninit"
-    },
-    "V0": {
-      "kani": "pin",
-      "flags": [
-        "-Z",
-        "valid-value-checks"
-      ],
-      "ub_class": "validity"
-    },
-    "V1": {
-      "kani": "v1",
-      "flags": [
-        "-Z",
-        "valid-value-checks"
-      ],
-      "ub_class": "validity"
-    },
-    "V2b": {
-      "kani": "v2b",
-      "flags": [
-        "-Z",
-        "valid-value-checks"
-      ],
-      "ub_class": "validity",
-      "replaces": "V2"
-    },
-    "U2": {
-      "kani": "u2",
+    "U3": {
+      "kani": "u3",
       "flags": [
         "-Z",
         "uninit-checks"
@@ -174,8 +118,8 @@
     "runner_cap_budget_single_kib": 13631488,
     "runner_cap_budget_note": "ceiling on jobs x rss_cap_kib of one invocation (here or in run.census_retry.resources), of the runner's 15 GiB available: 12 GiB for --jobs >= 2 (several CBMC plus kani-driver and goto-instrument side by side), 13 GiB only for --jobs=1 (one CBMC at a time); the memguard floor of 1 GiB covers the rest. Attempt 1 died at 2 x 13 GiB",
     "memguard_min_available_kib": 1048576,
-    "resources_note": "N8 head: every invocation runs one CBMC at a time (--jobs=1) with a 13 GiB cap on its process group, as the attempt 3 retry did; attempt 2 lost 95 rows to the 6 GiB cap and the memguard at --jobs=2",
-    "previous_runs_note": "the census of 791b83df97 ran in 46909974898 (all five configs, jobs 2, cap 13 GiB, no memguard), 46932516397 (U and U2, 4 x 2 shards, jobs 2, cap 6 GiB, memguard) and 46949698771 (retry of 95 rows, jobs 1, cap 13 GiB); its rows enter the N8 summary only through census.py carry, each marked with its Std commit"
+    "resources_note": "U3 on the N8 head: the resources of the N8 census (run 47650109015) and of its attempt 3 retry: one CBMC at a time (--jobs=1) with a 13 GiB cap on its process group",
+    "previous_runs_note": "U and U2 rows of the same head come from the N8 census summary (run 47650109015 with rows carried from the census of 791b83df97); they are compared with U3 offline after the run, not here"
   },
   "controls": {
     "roots": {
@@ -215,26 +159,26 @@
       }
     },
     "jobs": {
-      "v2b": [
+      "u3": [
         {
-          "id": "v2b-off",
+          "id": "u3-off",
           "flags": [],
           "roots": [
-            "valid_pos",
-            "valid_mut"
+            "uninit_pos",
+            "uninit_mut"
           ]
         },
         {
-          "id": "v2b-V2b",
-          "config": "V2b",
+          "id": "u3-U3",
+          "config": "U3",
           "roots": [
-            "valid_pos",
-            "valid_mut"
+            "uninit_pos",
+            "uninit_mut"
           ]
         }
       ]
     },
-    "reuse_note": "pin, v1 and u2 controls of run 46909974898 on overlay 0c101b2d39 are carried: same Kani, same ub_census.rs blob be89758eb1 and module line, and the control routes reach insert_tail only in Original mode, whose body is unchanged"
+    "reuse_note": "U3 runs its own uninit controls on overlay 14ac8cfc3a (ub_census.rs blob be89758eb1, the blob of the earlier census); nothing is carried"
   },
   "pr_controls": {
     "note": "negative controls of pr752 that touch insert_tail, compiled only with --cfg kani_smallsort_controls; run as a second invocation in the job that already built Kani for that config, on the exact census commit; not among the census harnesses and not counted",
