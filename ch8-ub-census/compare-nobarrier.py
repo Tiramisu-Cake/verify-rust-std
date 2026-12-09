@@ -14,7 +14,8 @@ BASELINE = HERE / "u3b-run-48329270466.csv"
 GROUPS = {"P::CMP": (11, "UNSUPPORTED"), "FnMut": (39, "UNSUPPORTED"),
           "VERIFIED_control": (3, "VERIFIED"), "FAILED_control": (2, "FAILED")}
 COMPLETED = {"VERIFIED", "FAILED", "UNSUPPORTED", "FAILED_NO_CHECK"}
-PHASES = ("compile_s", "compile_scope", "symex_s", "solver_s", "decision_procedure_s")
+PHASES = ("compile_s", "compile_scope", "compile_source", "compile_missing_reason",
+          "symex_s", "solver_s", "decision_procedure_s")
 
 
 def indexed_rows(path):
@@ -161,7 +162,7 @@ def compare(summary, artifacts):
                 issues.append(f"{inv}: no identity-bound result for {name}")
             counts[group][outcome] += 1
             if outcome in COMPLETED and (any(timing.get(key) is None
-                                              for key in ("compile_s", "symex_s", "solver_s"))
+                                              for key in ("symex_s", "solver_s"))
                                         or timing.get("peak_rss_kib") is None):
                 issues.append(f"{inv}: phase or memory observation missing for {name}")
             if group.endswith("_control") and outcome != baseline["u3b_outcome"]:
@@ -200,7 +201,14 @@ def compare(summary, artifacts):
     census.write_json(summary / "nobarrier-failed-checks.json", properties)
     census.write_json(summary / "nobarrier-telemetry.json", observations)
     lines = ["# U3B → no-barrier diagnostic measurement", "",
-             "Baseline: run 48329270466. `proof_credit=NONE`.", "",
+             "Baseline: run 48329270466. `proof_credit=NONE`.",
+             "`VERIFIED` may reflect missed initialization checks because points-to skips the "
+             "effects of unresolved callees.", "",
+             "The diagnostic run relays CBMC stdout through an extra pipe and measures CBMC wall "
+             "time at child exit, before process-group cleanup. The prerequisite control job "
+             "adds separate startup time. These differences affect comparisons with U3B.", "",
+             "The shard-shared Std compile estimate includes setup and preparation of the first "
+             "harness. Missing timing markers are identified in `compile_missing_reason`.", "",
              "| U3 group | Completed | Changed outcome | Diagnostic outcomes |",
              "| --- | ---: | ---: | --- |"]
     for group, buckets in counts.items():

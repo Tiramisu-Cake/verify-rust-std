@@ -2601,9 +2601,10 @@ class CarryTests(unittest.TestCase):
             self.assertIn("## Carry checks\n\nFAILED:", md)
 
 
-NOBARRIER_BRANCH = "ci/ch8-ub-census-nobarrier-20261211"
+NOBARRIER_BRANCH = "ci/ch8-ub-census-nobarrier-20261211-r1"
 U3B_KANI = "c0fa6156e1d682354fef6b5000af8279a9be80b7"
-NOBARRIER_KANI = "469af0c5ea64931f8de0bcfc66e9b9c0385b2b49"
+NOBARRIER_KANI_R0 = "469af0c5ea64931f8de0bcfc66e9b9c0385b2b49"
+NOBARRIER_KANI = "f40cf2a322803c3e2e4ceadfbed1bcaa96c90569"
 U3_KANI = "6205759270b714bfdbd216e09888ee1e99bfe83e"
 PIN_TOOLCHAIN_BLOB = "7f0da183eccb81b65dbcf69b81cf4f39c4b78304"
 
@@ -2755,7 +2756,11 @@ class NoBarrierTests(unittest.TestCase):
             census.write_json(out / "measurement.json", {
                 "schema": "kani3300-nobarrier-telemetry-v1",
                 "invocation": inv,
-                "rows": {name: {"compile_s": 24.0, "compile_scope": "shared_std_repeat",
+                "rows": {name: {"compile_s": None if name == red else 24.0,
+                                 "compile_scope": "unknown" if name == red else "shared_std_repeat",
+                                 "compile_source": None if name == red else "STAMPED_LOG",
+                                 "compile_missing_reason": "FIRST_HARNESS_CHECK_MISSING"
+                                 if name == red else None,
                                  "symex_s": 0.7, "solver_s": 1.2, "peak_rss_kib": 1048576,
                                  "cutoff": {"kind": "HARNESS_TIMEOUT", "evidence": "fixture"}
                                  if name == timeout else None}
@@ -2784,12 +2789,17 @@ class NoBarrierTests(unittest.TestCase):
                          self.baseline[unsupported]["failed_description"])
         self.assertEqual(rows[timeout]["cutoff"], "HARNESS_TIMEOUT")
         self.assertEqual(rows[red]["solver_s"], "1.2")
+        self.assertEqual(rows[red]["compile_s"], "")
+        self.assertEqual(rows[red]["compile_missing_reason"], "FIRST_HARNESS_CHECK_MISSING")
+        self.assertEqual(rows[unsupported]["compile_source"], "STAMPED_LOG")
         all_checks = census.load_json(summary / "nobarrier-failed-checks.json")
         new_failed = next(entry for entry in all_checks if entry["harness"] == red)
         self.assertEqual(len(new_failed["checks"]), 2)
         self.assertEqual(new_failed["checks"][1]["line"], "99")
         md = (summary / "NOBARRIER-MEASUREMENT.md").read_text()
         self.assertIn("All five control outcomes matched U3B.", md)
+        self.assertIn("`VERIFIED` may reflect missed initialization checks", md)
+        self.assertNotIn("Incomplete comparison", md)
 
         broken = inputs / "ub-census-NOBARRIER-s1" / "NOBARRIER-s1"
         export_path = broken / "export.json"
@@ -2824,11 +2834,14 @@ class NoBarrierTests(unittest.TestCase):
     def test_diagnostic_controls_require_exact_property_and_site(self):
         tool = Path(HERE) / "check-nobarrier-controls.py"
         source = (Path(HERE) / "nobarrier_controls.rs").read_text().splitlines()
+        barrier = "Kani does not support memory initialization checks across calls through function pointers."
         props = [
             ("plain_reaches_assertion", "expect-plain-assertion", "assertion",
              "nobarrier_plain_result"),
             ("union_keeps_barrier", "expect-union-barrier", "unsupported_construct",
-             "Kani does not support memory initialization checks across calls through function pointers."),
+             barrier),
+            ("union_in_enum_keeps_barrier", "expect-enum-union-barrier", "unsupported_construct",
+             barrier),
         ]
         entries = [
             export_entry(name, verdict="FAILURE",
@@ -2841,12 +2854,15 @@ class NoBarrierTests(unittest.TestCase):
             "tools": {"cbmc": "6.11.0 (cbmc-6.11.0)"}, "harnesses": entries,
         }
         path = self.root / "control.json"
-        bad_check = dict(entries[1]["failed_properties"][0], line="1")
+        bad_check = dict(entries[2]["failed_properties"][0], line="1")
+        wrong_site = entries[:2] + [dict(entries[2], failed_properties=[bad_check])]
+        no_barrier = entries[:2] + [export_entry("union_in_enum_keeps_barrier", verdict="SUCCESS")]
         variants = [(export, 0), (dict(export, run_state="PARTIAL"), 1),
                     (dict(export, harnesses=None), 1),
-                    (dict(export, kani_commit=U3B_KANI), 1),
-                    (dict(export, harnesses=[entries[0],
-                                             dict(entries[1], failed_properties=[bad_check])]), 1)]
+                    (dict(export, kani_commit=NOBARRIER_KANI_R0), 1),
+                    (dict(export, harnesses=entries[:2]), 1),
+                    (dict(export, harnesses=wrong_site), 1),
+                    (dict(export, harnesses=no_barrier), 1)]
         for document, want in variants:
             census.write_json(path, document)
             proc = subprocess.run([sys.executable, "-B", tool, path],
@@ -2879,11 +2895,14 @@ class NoBarrierTests(unittest.TestCase):
         self.assertEqual(git("rev-parse", f"{NOBARRIER_KANI}:rust-toolchain.toml").decode().strip(),
                          PIN_TOOLCHAIN_BLOB)
         diagnostic = Path(HERE) / "kani-nobarrier"
-        commit = diagnostic / "nobarrier.commit"
-        self.assertEqual(git("hash-object", "-t", "commit", str(commit)).decode().strip(),
-                         NOBARRIER_KANI)
-        self.assertEqual(git("cat-file", "commit", NOBARRIER_KANI), commit.read_bytes())
-        self.assertEqual(git("rev-parse", f"{NOBARRIER_KANI}^").decode().strip(), U3B_KANI)
+        for filename, sha, parent in (
+            ("nobarrier.commit", NOBARRIER_KANI_R0, U3B_KANI),
+            ("nobarrier-r1.commit", NOBARRIER_KANI, NOBARRIER_KANI_R0),
+        ):
+            commit = diagnostic / filename
+            self.assertEqual(git("hash-object", "-t", "commit", str(commit)).decode().strip(), sha)
+            self.assertEqual(git("cat-file", "commit", sha), commit.read_bytes())
+            self.assertEqual(git("rev-parse", f"{sha}^").decode().strip(), parent)
         self.assertEqual(git("diff", *flags, head, NOBARRIER_KANI),
                          (diagnostic / "input.patch").read_bytes())
 

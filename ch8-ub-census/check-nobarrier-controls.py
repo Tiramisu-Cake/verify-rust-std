@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require the two diagnostic controls to distinguish an assertion from the fn barrier."""
+"""Require the diagnostic controls to distinguish an assertion from the fn barrier."""
 
 import argparse
 from pathlib import Path
@@ -8,12 +8,18 @@ import census
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "nobarrier_controls.rs"
+FN_POINTER_BARRIER = "Kani does not support memory initialization checks across calls through function pointers."
 CONTROLS = {
     "plain_reaches_assertion": ("expect-plain-assertion", "assertion", "nobarrier_plain_result"),
     "union_keeps_barrier": (
         "expect-union-barrier",
         "unsupported_construct",
-        "Kani does not support memory initialization checks across calls through function pointers.",
+        FN_POINTER_BARRIER,
+    ),
+    "union_in_enum_keeps_barrier": (
+        "expect-enum-union-barrier",
+        "unsupported_construct",
+        FN_POINTER_BARRIER,
     ),
 }
 
@@ -28,7 +34,7 @@ def validate(export, pin):
     entries = export["harnesses"]
     census.require(isinstance(entries, list) and len(entries) == len(CONTROLS)
                    and {entry["name"] for entry in entries} == set(CONTROLS),
-                   "controls export does not contain exactly the two expected harnesses")
+                   "controls export does not contain exactly the three expected harnesses")
     source = SOURCE.read_text().splitlines()
     for entry in entries:
         name = entry["name"]
@@ -55,7 +61,7 @@ def main():
         validate(census.load_json(args.export), census.load_configs()["kani"]["nobarrier"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, census.CensusError) as err:
         parser.exit(1, f"controls failed: {err}\n")
-    print("Both diagnostic controls matched their expected property and source line.")
+    print("All three diagnostic controls matched their expected property and source line.")
 
 
 if __name__ == "__main__":

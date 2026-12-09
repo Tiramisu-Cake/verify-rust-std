@@ -604,7 +604,7 @@ index 7d975ba477d6cb8030d384790ccdbe490c1f680f..efe688a91507cd4d66774b6433df2403
  
          (changed || instrumentation_added, body)
 diff --git a/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs b/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs
-index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95f959bb0f 100644
+index 153261c5a829d7f64da0b553e558ea5749408491..8f9b2fde90f5d47073398a8a028065b82eb24f61 100644
 --- a/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs
 +++ b/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs
 @@ -16,7 +16,15 @@
@@ -752,13 +752,19 @@ index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95
      /// For an aggregate `place = kind(operands)`, copy the state of each operand that is a place
      /// containing a union to the field of `place` it initializes.
      fn assign_union_fields(&mut self, place: &Place, kind: &AggregateKind, operands: &[Operand]) {
-@@ -342,6 +407,14 @@ fn has_union_bytes(ty: Ty) -> bool {
+@@ -342,6 +407,20 @@ fn has_union_bytes(ty: Ty) -> bool {
      ty.kind().is_union() || has_nested_union(ty)
  }
  
 +/// Whether a by-value argument or result has a known layout with no union bytes.
 +fn has_union_free_value_layout(ty: Ty) -> bool {
-+    !ty.kind().is_union()
++    // An enum's layout mask can describe only its first variant. Inspect every by-value
++    // variant before relying on that mask to rule out union shadow transfers.
++    let contains_union = contains_ty(
++        ty,
++        |kind| matches!(kind, RigidTy::Adt(def, _) if def.kind() == AdtKind::Union),
++    );
++    !contains_union
 +        && PointeeInfo::from_ty(ty).is_ok_and(|info| {
 +            matches!(info.layout(), PointeeLayout::Sized { union_mask, .. } if union_mask.is_empty())
 +        })
@@ -767,7 +773,7 @@ index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95
  /// The state of the bytes of a `dst_ty` value transmuted from a `src_ty` value without unions: a
  /// byte of a union nested in `dst_ty` is initialized exactly when the corresponding byte of
  /// `src_ty` is a data byte, and the other bytes are marked as for any write of `dst_ty`. `None` if
-@@ -380,7 +453,7 @@ fn has_nested_union(ty: Ty) -> bool {
+@@ -380,7 +459,7 @@ fn has_nested_union(ty: Ty) -> bool {
      )
  }
  
@@ -776,7 +782,7 @@ index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95
      fn visit_statement(&mut self, stmt: &Statement, location: Location) {
          // Leave it as an exhaustive match to be notified when a new kind is added.
          match &stmt.kind {
-@@ -608,10 +681,30 @@ fn visit_terminator(&mut self, term: &Terminator, location: Location) {
+@@ -608,10 +687,30 @@ fn visit_terminator(&mut self, term: &Terminator, location: Location) {
          match &term.kind {
              TerminatorKind::Call { func, args, destination, .. } => 'call: {
                  self.super_terminator(term, location);
@@ -809,7 +815,7 @@ index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95
                          // Publish entry loads and operand checks through the terminator epilogue.
                          break 'call;
                      }
-@@ -1221,15 +1314,6 @@ fn try_remove_topmost_deref(place: &Place) -> Option<Place> {
+@@ -1221,15 +1320,6 @@ fn try_remove_topmost_deref(place: &Place) -> Option<Place> {
      }
  }
  
@@ -825,7 +831,7 @@ index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95
  /// Check for unions or unclassified types in a shim's by-value storage.
  /// Follow aggregate fields and captures; stop at pointers and references.
  fn shim_type_may_carry_shadow(tcx: TyCtxt<'_>, ty: Ty) -> bool {
-@@ -1268,12 +1352,6 @@ fn inspect<'tcx>(
+@@ -1268,12 +1358,6 @@ fn inspect<'tcx>(
      inspect(tcx, rustc_internal::internal(tcx, ty), &mut HashSet::new())
  }
  

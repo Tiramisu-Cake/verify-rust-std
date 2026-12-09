@@ -233,7 +233,7 @@ def main(argv):
                 if relay:
                     try:
                         write_all(1, chunk)
-                    except BrokenPipeError:
+                    except OSError:
                         relay = False
                 carry = extract_phase_messages(chunk, carry, phase_log, pid, goto)
 

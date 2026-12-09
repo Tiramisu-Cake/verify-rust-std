@@ -745,11 +745,12 @@ def cmd_gate(args):
     expected_inputs = {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
                        "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh", WORKFLOW,
                        PREVIOUS_LIST}
-    if request.get("branch") == "ci/ch8-ub-census-nobarrier-20261211":
+    if request.get("branch") == "ci/ch8-ub-census-nobarrier-20261211-r1":
         expected_inputs |= {
             "check-nobarrier-controls.py", "compare-nobarrier.py", "measure-telemetry.py",
             "nobarrier_controls.rs", "u3b-run-48329270466.csv",
             "kani-nobarrier/input.patch", "kani-nobarrier/nobarrier.commit",
+            "kani-nobarrier/nobarrier-r1.commit",
         }
         if request.get("attempt") != 1:
             problems.append("diagnostic request attempt must be 1")

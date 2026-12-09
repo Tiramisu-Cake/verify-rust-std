@@ -14,7 +14,7 @@ name: CH8 UB census
 
 on:
   push:
-    branches: ['ci/ch8-ub-census-nobarrier-20261211']
+    branches: ['ci/ch8-ub-census-nobarrier-20261211-r1']
     paths: ['ch8-ub-census/RUN-REQUEST.json']
 
 permissions:
@@ -30,7 +30,7 @@ defaults:
 
 env:
   STD_CENSUS_SHA: ba127f03ae0e850257ffa8f280a82c53b784b289
-  KANI_NOBARRIER_SHA: 469af0c5ea64931f8de0bcfc66e9b9c0385b2b49
+  KANI_NOBARRIER_SHA: f40cf2a322803c3e2e4ceadfbed1bcaa96c90569
   STD_CONTROL_SHA: 14ac8cfc3a8ad883e52508e7442e69181fd5d211
 
 jobs:
@@ -148,7 +148,7 @@ jobs:
             ./scripts/setup/ubuntu/install_deps.sh
           fi
           cargo build-dev --release
-      - name: Check both expected failures before the census
+      - name: Check the three expected failures before the census
         working-directory: kani
         run: |
           ctl="$GITHUB_WORKSPACE/ctl/ch8-ub-census"

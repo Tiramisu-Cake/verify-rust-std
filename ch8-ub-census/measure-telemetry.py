@@ -55,29 +55,38 @@ def stamped(path):
 
 def phase_marks(lines):
     marks = {"first": None, "build_start": None, "build_end": None,
-             "verify_start": None, "last": None}
-    harness_starts = {}
-    active_harness = None
-    compile_records = []
+             "verify_start": None, "first_harness_check": None, "last": None}
     for when, text in lines:
-        marks["first"] = marks["first"] or when
+        if marks["first"] is None:
+            marks["first"] = when
         marks["last"] = when
         if "Building Kani from commit" in text and marks["build_start"] is None:
             marks["build_start"] = when
         elif "Kani build completed successfully" in text:
             marks["build_end"] = when
-        elif "Running Kani verify-std command" in text and marks["verify_start"] is None:
+        elif text == "Running Kani verify-std command..." and marks["verify_start"] is None:
             marks["verify_start"] = when
-        hm = re.search(r"(?:Thread \d+: )?Checking harness (.+?)\.\.\.$", text)
-        if hm:
-            active_harness = hm.group(1)
-            harness_starts.setdefault(active_harness, when)
-        cm = re.search(r"BUILT (\S+) IN ([0-9]+)μs", text)
-        if cm:
-            compile_records.append({"harness": active_harness, "target": cm.group(1),
-                                   "compile_s": int(cm.group(2)) / 1_000_000,
-                                   "at_epoch_s": when, "source": "TIME_COMPILER"})
-    return marks, harness_starts, compile_records
+        elif (marks["verify_start"] is not None and marks["first_harness_check"] is None
+              and re.fullmatch(r"(?:Thread \d+: )?Checking harness .+\.\.\.", text)):
+            marks["first_harness_check"] = when
+    return marks
+
+
+def shared_compile_timing(marks):
+    start, first_check = marks["verify_start"], marks["first_harness_check"]
+    reason = None
+    if start is None:
+        reason = "VERIFY_STD_START_MISSING"
+    elif first_check is None:
+        reason = "FIRST_HARNESS_CHECK_MISSING"
+    elif first_check < start:
+        reason = "PHASE_TIMESTAMPS_OUT_OF_ORDER"
+    return {
+        "compile_s": round(first_check - start, 3) if reason is None else None,
+        "compile_scope": "shared_std_repeat" if reason is None else "unknown",
+        "compile_source": "STAMPED_LOG" if reason is None else None,
+        "compile_missing_reason": reason,
+    }
 
 
 def phase_totals(records, mapping):
@@ -124,7 +133,8 @@ def main(argv):
     request = read_json(os.path.join(out_dir, "request.json"), {}) or {}
     mapping = census.metadata_map(metadata_root)
     log_lines = stamped(os.path.join(out_dir, "run-kani.stamped.log"))
-    marks, harness_starts, compile_records = phase_marks(log_lines)
+    marks = phase_marks(log_lines)
+    compilation = shared_compile_timing(marks)
     rss = census.rss_by_harness(os.path.join(out_dir, "cbmc-rss.jsonl"), mapping,
                                os.path.join(out_dir, "memguard.jsonl"))
     phases = phase_totals(read_jsonl([os.path.join(out_dir, "cbmc-phase.jsonl")]), mapping)
@@ -140,8 +150,6 @@ def main(argv):
     resources = {"jobs": request.get("jobs"), "rss_cap_kib": request.get("rss_cap_kib"),
                  "memguard_min_available_kib": request.get("memguard_min_available_kib"),
                  "group_cap_gib": ((request.get("rss_cap_kib") or 0) / 1048576)}
-    shared_compile_records = [c for c in compile_records if c.get("harness") is None]
-    shared_compile_s = sum(c["compile_s"] for c in shared_compile_records)
     rows = {}
     for item in request.get("harnesses", []):
         name = item.get("harness")
@@ -191,10 +199,6 @@ def main(argv):
         verification = observed.get("verification_time_s") if isinstance(observed, dict) else None
         first_failed = next((p for p in failed if p.get("class") != "unsupported_construct"),
                             failed[0] if failed else {})
-        comp = [c for c in compile_records if c.get("harness") == name]
-        harness_start = harness_starts.get(name)
-        compile_value = shared_compile_s + sum(c["compile_s"] for c in comp)
-        compile_known = bool(shared_compile_records or comp)
         rows[name] = {
             "outcome": outcome, "result_source": source,
             "failed_id": first_failed.get("id", ""),
@@ -203,11 +207,7 @@ def main(argv):
             "failed_location": (f"{first_failed.get('file') or '?'}:{first_failed.get('line') or '?'}"
                                 if first_failed else ""),
             "verification_time_s": verification,
-            "compile_s": round(compile_value, 6) if compile_known else None,
-            "compile_scope": ("shared_std_repeat" if shared_compile_records else
-                              "harness" if comp else "unknown"),
-            "compile_records": shared_compile_records + comp,
-            "compile_window_start_epoch_s": harness_start,
+            **compilation,
             "symex_s": p.get("symex_s"), "solver_s": p.get("solver_s"),
             "decision_procedure_s": p.get("decision_procedure_s"),
             "phase_source": p.get("source"),
@@ -254,13 +254,14 @@ def main(argv):
         "phase_marks": marks, "cold_kani_build_s": build_duration,
         "cold_kani_build_state": build_state, "cold_kani_build_cutoff": build_cutoff,
         "cold_kani_build_observed_s": observed_build,
-        "shared_std_compile_s": round(shared_compile_s, 6) if shared_compile_records else None,
-        "shared_std_compile_scope": "repeated_per_row_when_present",
+        "shared_std_compile_s": compilation["compile_s"],
+        "shared_std_compile_scope": compilation["compile_scope"],
+        "shared_std_compile_source": compilation["compile_source"],
+        "shared_std_compile_missing_reason": compilation["compile_missing_reason"],
         "resource_limits": resources,
         "memavailable_min_kib": min_available,
         "memguard_dead": guard_cfg,
         "rows": rows,
-        "compile_records": compile_records,
         "unmapped_cbmc": sorted(x for x in set(rss) | set(phases) if x.startswith("UNMAPPED:")),
         "proof_credit": "NONE",
     }
