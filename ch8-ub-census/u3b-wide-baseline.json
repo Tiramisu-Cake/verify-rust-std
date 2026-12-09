@@ -1,0 +1,29 @@
+{
+  "outcomes": {
+    "FAILED": 8,
+    "VERIFIED": 131
+  },
+  "proof_credit": "NONE",
+  "schema": "ch8-ub-census-u3b-wide-baseline-v1",
+  "selected_rows": 139,
+  "selection": "config=U3; std_commit=ba127f03ae0e850257ffa8f280a82c53b784b289; exclude U3-prc and role=pr-control; outcome VERIFIED or FAILED; one row per harness.",
+  "source_aggregate": "ub-census-summary/aggregate.json",
+  "source_aggregate_sha256": "cb532dec311b66362d1833a42c6d94d8df05c8e31a1784b9d695c33b0188ec6a",
+  "source_artifact": "ub-census-summary/ub-census.csv",
+  "source_artifact_sha256": "78e1a25ba674b87bd9ccbc9cd1607a11f60c4bf44cffac1c763e73d10779698c",
+  "source_attempt": 1,
+  "source_run_branch": "ci/ch8-ub-census-20261208",
+  "source_run_head_sha": "8117142c33842cccd2567cef49d62c8c3dc17d0a",
+  "source_run_id": 48103199984,
+  "source_summary_identity": {
+    "coverage": {
+      "U3": 255
+    },
+    "cross_run_ok": true,
+    "identity_problems": []
+  },
+  "source_workflow": ".github/workflows/ch8-ub-census.yml",
+  "u3_flags": "-Z uninit-checks",
+  "u3_kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+  "u3_std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289"
+}

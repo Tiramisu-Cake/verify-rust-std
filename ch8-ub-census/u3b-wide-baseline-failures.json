@@ -1,0 +1,234 @@
+{
+  "failed_harness_count": 8,
+  "failed_property_count": 18,
+  "proof_credit": "NONE",
+  "properties_by_harness": {
+    "slice::sort::shared::smallsort::verify::helper_contracts_wide::sort8_safety_u64_scratch48_src32_dst0_merge_stubbed": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `*mut [u64]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/lib.rs",
+        "id": "kani::internal::write_any_slice::<u64>.safety_check.1",
+        "line": "365",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::tag_permutation::network_u8_n9": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 9]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/tag_permutation.rs",
+        "id": "slice::sort::shared::smallsort::verify::tag_permutation::network_body::<9>::{closure#0}.safety_check.1",
+        "line": "66",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n0_to2": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[cell::Cell<u8>; 2]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<cell::Cell<u8>, 2>::{closure#1}.safety_check.1",
+        "line": "84",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 1]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<cell::Cell<u8>, 1>::{closure#0}.safety_check.1",
+        "line": "72",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 2]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<cell::Cell<u8>, 2>::{closure#0}.safety_check.1",
+        "line": "72",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[cell::Cell<u8>; 1]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<cell::Cell<u8>, 1>::{closure#1}.safety_check.1",
+        "line": "84",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n7": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[cell::Cell<u8>; 7]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<cell::Cell<u8>, 7>::{closure#1}.safety_check.1",
+        "line": "84",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 7]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<cell::Cell<u8>, 7>::{closure#0}.safety_check.1",
+        "line": "72",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_general_drop_u8_n0_to2": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 2]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<slice::sort::shared::smallsort::verify::types::DropKey, 2>::{closure#0}.safety_check.1",
+        "line": "72",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[slice::sort::shared::smallsort::verify::types::DropKey; 1]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<slice::sort::shared::smallsort::verify::types::DropKey, 1>::{closure#1}.safety_check.1",
+        "line": "84",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 1]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<slice::sort::shared::smallsort::verify::types::DropKey, 1>::{closure#0}.safety_check.1",
+        "line": "72",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[slice::sort::shared::smallsort::verify::types::DropKey; 2]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<slice::sort::shared::smallsort::verify::types::DropKey, 2>::{closure#1}.safety_check.1",
+        "line": "84",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_general_drop_u8_n8": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 8]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<slice::sort::shared::smallsort::verify::types::DropKey, 8>::{closure#0}.safety_check.1",
+        "line": "72",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[slice::sort::shared::smallsort::verify::types::DropKey; 8]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::trait_properties::<slice::sort::shared::smallsort::verify::types::DropKey, 8>::{closure#1}.safety_check.1",
+        "line": "84",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_stable_fallback_cell_u8_n8": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[cell::Cell<u8>; 8]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::fixed_route_trait_properties::<cell::Cell<u8>, 8, true>::{closure#1}.safety_check.1",
+        "line": "155",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 8]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::fixed_route_trait_properties::<cell::Cell<u8>, 8, true>::{closure#0}.safety_check.1",
+        "line": "144",
+        "status": "FAILURE"
+      }
+    ],
+    "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_unstable_fallback_cell_u8_n8": [
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[cell::Cell<u8>; 8]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::fixed_route_trait_properties::<cell::Cell<u8>, 8, false>::{closure#1}.safety_check.1",
+        "line": "155",
+        "status": "FAILURE"
+      },
+      {
+        "class": "safety_check",
+        "description": "Undefined Behavior: Reading from an uninitialized pointer of type `&[u8; 8]`",
+        "file": "/home/runner/work/verify-rust-std/verify-rust-std/head/library/core/src/slice/sort/shared/smallsort/verify/types.rs",
+        "id": "slice::sort::shared::smallsort::verify::types::fixed_route_trait_properties::<cell::Cell<u8>, 8, false>::{closure#0}.safety_check.1",
+        "line": "144",
+        "status": "FAILURE"
+      }
+    ]
+  },
+  "schema": "ch8-ub-census-u3-wide-failed-properties-v1",
+  "source_run_id": 48103199984,
+  "source_structured_exports": {
+    "U3-p1s1": {
+      "export_sha256": "551540ee1ddba9d253ac42eeffb36f27c18f0dc3166a5d3da593901017e5299c",
+      "kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "kani_tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
+      "selected_harnesses": [
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_general_drop_u8_n8"
+      ],
+      "std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+      "std_tree": "d86ab26b91860be1619448d8189dd031469f7d06"
+    },
+    "U3-p2s1": {
+      "export_sha256": "a923daf1d81cf8bd064c77ad727d05198c491e73f26e3909dc8687443bde0585",
+      "kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "kani_tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
+      "selected_harnesses": [
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_stable_fallback_cell_u8_n8"
+      ],
+      "std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+      "std_tree": "d86ab26b91860be1619448d8189dd031469f7d06"
+    },
+    "U3-p2s3": {
+      "export_sha256": "1c559d9d012fba5c0aff759bf9cd35df673f77f633da320e1162a408798281c1",
+      "kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "kani_tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
+      "selected_harnesses": [
+        "slice::sort::shared::smallsort::verify::tag_permutation::network_u8_n9",
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n0_to2"
+      ],
+      "std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+      "std_tree": "d86ab26b91860be1619448d8189dd031469f7d06"
+    },
+    "U3-p3s1": {
+      "export_sha256": "f7bb4cb10029ac9543fd2142bc0891c52ba7ee8d097b84dff244e2369fa0d1ca",
+      "kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "kani_tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
+      "selected_harnesses": [
+        "slice::sort::shared::smallsort::verify::helper_contracts_wide::sort8_safety_u64_scratch48_src32_dst0_merge_stubbed",
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_unstable_fallback_cell_u8_n8"
+      ],
+      "std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+      "std_tree": "d86ab26b91860be1619448d8189dd031469f7d06"
+    },
+    "U3-p3s3": {
+      "export_sha256": "cce567cc75bc0ebcd878e92b232c8339cbc900405d27fab737d3643bf62cc5b5",
+      "kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "kani_tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
+      "selected_harnesses": [
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n7"
+      ],
+      "std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+      "std_tree": "d86ab26b91860be1619448d8189dd031469f7d06"
+    },
+    "U3-p4s3": {
+      "export_sha256": "182d208c0847f4ef1cb6ea640ae9a53a9ac5be228955d4ce5f3624aacc67eb69",
+      "kani_commit": "6205759270b714bfdbd216e09888ee1e99bfe83e",
+      "kani_tree": "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3",
+      "selected_harnesses": [
+        "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_general_drop_u8_n0_to2"
+      ],
+      "std_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+      "std_tree": "d86ab26b91860be1619448d8189dd031469f7d06"
+    }
+  },
+  "source_summary_csv_sha256": "78e1a25ba674b87bd9ccbc9cd1607a11f60c4bf44cffac1c763e73d10779698c"
+}
