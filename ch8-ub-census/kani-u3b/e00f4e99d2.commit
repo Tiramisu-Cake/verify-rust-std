@@ -1,0 +1,8 @@
+tree 69a4a87f4b9f4ec75282479627b68d6a46c7490a
+parent 20b7531064c933d46d9a3c877c425bf7769f4884
+author Tiramisu-Cake <igkharin@gmail.com> 1796826988 +0300
+committer Tiramisu-Cake <igkharin@gmail.com> 1796826988 +0300
+
+Avoid building MIR when resolving memory initialization calls
+
+Replay Kani e00f4e99d2606c3765fff0829e69fe7ede8fec60 for the SmallSort U3B census.

@@ -621,7 +621,8 @@ def check_pr_controls(prc, run, configs):
 def check_selection(request, configs, names=None):
     """`run` names what this run executes and `reuse` the earlier runs whose artifacts the
     aggregate takes. Both are required and explicit (a missing field runs nothing); together
-    they must name every census config, every control job and the discovery exactly once."""
+    they must name every census config and control job exactly once. A standalone subset
+    on the same roster can explicitly skip discovery when it needs no previous-head data."""
     problems = []
     run, reuse = request.get("run"), request.get("reuse")
     if not isinstance(run, dict):
@@ -685,7 +686,10 @@ def check_selection(request, configs, names=None):
         missing = [v for v in universe if v not in owner]
         if missing:
             problems.append(f"{key} neither run nor reused: {', '.join(missing)}")
-    if len(discover) != 1:
+    standalone_subset = (isinstance(subset, dict) and not run.get("census_configs")
+                         and not reuse and "previous" not in configs["std"]
+                         and run.get("discover") is False)
+    if len(discover) != 1 and not standalone_subset:
         problems.append(f"discovery must come from exactly one source, got {discover or 'none'}")
     if run.get("census_retry") is not None:
         if not isinstance(run["census_retry"], dict):

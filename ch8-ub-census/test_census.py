@@ -1,11 +1,13 @@
 #!/usr/bin/python3 -I
 """Synthetic tests for the UB census tooling. No cargo, rustc, Kani or CBMC is run."""
 
+from collections import Counter
 import csv
 import glob
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -22,11 +24,11 @@ import census  # noqa: E402
 
 PIN = "87c87010eda7797d7fa14033ca68bcbe17184a63"
 
-# The committed configs.json and RUN-REQUEST.json name the U3 run (one config, U3, on all 255).
+# The committed configs.json and RUN-REQUEST.json name the U3B subset.
 # The mechanism tests below (subset, retry, reuse, carry, pr752 controls for several configs,
 # validity controls) were written against the N8 configs, which exercise every code path of
 # census.py; they run against byte copies of the N8 files of W8d c17e9209c9 in previous/n8/.
-# U3Tests checks the committed U3 files. census.py itself is unchanged from W8d.
+# U3BTests checks the committed inputs and runs a synthetic comparison.
 N8_DIR = os.path.join(HERE, "previous", "n8")
 _N8_ACTIVE = [False]
 _LOAD_CONFIGS = census.load_configs
@@ -2599,307 +2601,232 @@ class CarryTests(unittest.TestCase):
             self.assertIn("## Carry checks\n\nFAILED:", md)
 
 
+U3B_BRANCH = "ci/ch8-ub-census-u3b-20261210"
+U3B_KANI = "c0fa6156e1d682354fef6b5000af8279a9be80b7"
 U3_KANI = "6205759270b714bfdbd216e09888ee1e99bfe83e"
-U3_TREE = "ee5f98ad07b7b3a4f10b10e595b0eeda41de52e3"
-U3_PARENT = "20b7531064c933d46d9a3c877c425bf7769f4884"
 PIN_TOOLCHAIN_BLOB = "7f0da183eccb81b65dbcf69b81cf4f39c4b78304"
-U3_BRANCH = "ci/ch8-ub-census-20261208"
 
 
-class U3Tests(unittest.TestCase):
-    """The committed U3 files: one config, U3 (Kani main 20b7531064 on nightly-2026-11-21,
-    -Z uninit-checks), on all 255 harnesses in 12 jobs; the u3 controls on overlay 14ac8cfc3a;
-    the pr752 controls on the last U3 job; the discovery on the pin; nothing reused."""
+class U3BTests(unittest.TestCase):
+    """The committed stage B experiment, using the ordinary runner's subset mode."""
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.std = fake_std(os.path.join(self.tmp, "head"))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.std = fake_std(str(self.root / "head"))
         self.configs, self.rows = census.load_configs(), census.load_harnesses()
         self.request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp)
+        self.subset = self.request["run"]["census_subset"]
+        self.jobs = census.subset_plan(self.subset, self.rows)
+        with open(os.path.join(HERE, "u3b-baseline.csv"), newline="") as handle:
+            self.baseline = {r["harness"]: r for r in csv.DictReader(handle)}
 
     def workflow(self):
         import yaml
-        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows",
-                               "ch8-ub-census.yml")) as handle:
-            return yaml.safe_load(handle)
+        return yaml.safe_load((Path(HERE).parent / census.WORKFLOW_PATH).read_text())
 
-    def test_committed_configs(self):
-        c = self.configs
-        self.assertEqual(c["configs"], {"U3": {"kani": "u3", "flags": ["-Z", "uninit-checks"],
-                                               "ub_class": "uninit"}})
-        self.assertEqual(set(c["kani"]), {"pin", "u3"})
-        u3 = c["kani"]["u3"]
-        self.assertEqual((u3["repo"], u3["branch"], u3["commit"], u3["tree"], u3["parents"],
-                          u3["use_std_toml"]),
-                         ("https://github.com/Tiramisu-Cake/kani.git",
-                          "ch8-ub-census/u3-20261208", U3_KANI, U3_TREE, [U3_PARENT], False))
-        n8 = _LOAD_CONFIGS(N8_DIR)
-        self.assertEqual(c["kani"]["pin"], n8["kani"]["pin"])
-        # Std, the pr752 controls, the control roots and every resource: as in the N8 census.
-        self.assertEqual(c["std"], n8["std"])
-        self.assertEqual(c["pr_controls"], n8["pr_controls"])
-        notes = ("resources_note", "previous_runs_note")
-        self.assertEqual({k: v for k, v in c["census"].items() if k not in notes},
-                         {k: v for k, v in n8["census"].items() if k not in notes})
-        self.assertEqual({k: v for k, v in c["controls"].items()
-                          if k not in ("jobs", "reuse_note")},
-                         {k: v for k, v in n8["controls"].items()
-                          if k not in ("jobs", "reuse_note")})
-        self.assertEqual(c["controls"]["jobs"], {"u3": [
-            {"id": "u3-off", "flags": [], "roots": ["uninit_pos", "uninit_mut"]},
-            {"id": "u3-U3", "config": "U3", "roots": ["uninit_pos", "uninit_mut"]}]})
-
-    def test_committed_request(self):
+    def test_committed_roster_and_workflow(self):
         req = self.request
         for name, digest in req["inputs_sha256"].items():
-            data = open(os.path.join(HERE, name), "rb").read()
-            self.assertEqual(hashlib.sha256(data).hexdigest(), digest, name)
-        self.assertEqual(set(req["inputs_sha256"]),
-                         {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
-                          "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh",
-                          census.WORKFLOW, census.PREVIOUS_LIST})
+            self.assertEqual(hashlib.sha256((Path(HERE) / name).read_bytes()).hexdigest(),
+                             digest, name)
         self.assertEqual((req["branch"], req["go"], req["attempt"], req["reuse"],
-                          req["proof_credit"]), (U3_BRANCH, False, 0, [], "NONE"))
-        self.assertEqual(req["run"], {"census_configs": ["U3"], "controls": ["u3"],
-                                      "discover": True, "pr_controls": {"configs": ["U3"]}})
+                          req["proof_credit"]), (U3B_BRANCH, False, 0, [], "NONE"))
+        self.assertEqual(req["run"], {"census_configs": [], "controls": [], "discover": False,
+                                      "census_subset": self.subset})
         self.assertEqual(census.check_selection(req, self.configs), [])
+        std = dict(self.configs["std"], previous=_LOAD_CONFIGS(N8_DIR)["std"]["previous"])
+        self.assertIn("discovery must come from exactly one source, got none",
+                      census.check_selection(req, dict(self.configs, std=std)))
+        kinds = {r["harness"]: r["kind"] for r in self.rows}
+        self.assertEqual({h: kinds[h] for h in self.baseline},
+                         {h: r["kind"] for h, r in self.baseline.items()})
+        self.assertEqual(Counter((r["group"], r["outcome"]) for r in self.baseline.values()),
+                         {("P::CMP", "UNSUPPORTED"): 11, ("FnMut", "UNSUPPORTED"): 39,
+                          ("VERIFIED_control", "VERIFIED"): 3, ("FAILED_control", "FAILED"): 2})
+        self.assertEqual([len(job["harnesses"]) for job in self.jobs], [11] * 5)
+        self.assertEqual(Counter(h for job in self.jobs for h in job["harnesses"]),
+                         Counter(list(self.baseline)))
+        self.assertEqual(set(self.subset["affected"]),
+                         {n for n, r in self.baseline.items() if r["outcome"] == "UNSUPPORTED"})
         wf = self.workflow()
-        on = wf.get("on", wf.get(True))
-        self.assertEqual(on["push"], {"branches": [U3_BRANCH],
-                                      "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
-        self.assertEqual(wf["env"], {"STD_CENSUS_SHA": self.configs["std"]["census_commit"],
-                                     "STD_CONTROL_SHA": self.configs["std"]["control_commit"]})
+        self.assertEqual(wf.get("on", wf.get(True))["push"],
+                         {"branches": [U3B_BRANCH], "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
+        self.assertEqual(wf["env"]["STD_CENSUS_SHA"], self.configs["std"]["census_commit"])
+        census_job = wf["jobs"]["census"]
+        self.assertEqual(census_job["timeout-minutes"], 345)
+        self.assertEqual(next(s["timeout-minutes"] for s in census_job["steps"]
+                              if s["name"] == "Run Kani through run-kani.sh"), 260)
 
-    def test_gate_selects_the_u3_jobs(self):
-        root = os.path.join(self.tmp, "repo")
-        tmp = os.path.join(root, "ch8-ub-census")
-        os.makedirs(os.path.join(tmp, "previous"))
-        for name in ("configs.json", "harnesses.tsv", "known-issues.json", "census.py",
-                     "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh"):
-            shutil.copy(os.path.join(HERE, name), tmp)
-        shutil.copy(os.path.join(HERE, census.PREVIOUS_LIST), os.path.join(tmp, "previous"))
-        os.makedirs(os.path.join(root, ".github", "workflows"))
-        shutil.copy(os.path.join(os.path.dirname(HERE), ".github", "workflows",
-                                 "ch8-ub-census.yml"),
-                    os.path.join(root, ".github", "workflows"))
-        req = dict(self.request, go=True, attempt=1)
-        census.write_json(os.path.join(tmp, "RUN-REQUEST.json"), req)
-        old = census.HERE
-        census.HERE = tmp
-        try:
-            gh_out = os.path.join(self.tmp, "gh-output")
-            self.assertEqual(census.main(["gate", "--ref", "refs/heads/" + U3_BRANCH,
-                                          "--github-output", gh_out]), 0)
-            outputs = dict(line.split("=", 1) for line in open(gh_out).read().splitlines())
-            matrix = json.loads(outputs["census_matrix"])["include"]
-            self.assertEqual(outputs["census_count"], "12")
-            self.assertEqual([m["id"] for m in matrix],
-                             [f"U3-p{p}s{s}" for p in range(1, 5) for s in (1, 2, 3)])
-            self.assertEqual({(m["config"], m["mode"]) for m in matrix}, {("U3", "census")})
-            self.assertEqual([m["id"] for m in matrix if m["prc"] == "yes"], ["U3-p4s3"])
-            self.assertEqual((outputs["controls"], outputs["controls_count"],
-                              outputs["discover"], outputs["reuse_runs"],
-                              outputs["pr_control_hosts"]),
-                             ('["u3"]', "1", "true", "[]", '{"U3":"U3-p4s3"}'))
-            for ref in ("refs/heads/ci/ch8-ub-census-20261206", "refs/heads/main"):
-                self.assertEqual(census.main(["gate", "--ref", ref]), 1)
-            census.write_json(os.path.join(tmp, "RUN-REQUEST.json"), self.request)
-            self.assertEqual(census.main(["gate", "--ref", "refs/heads/" + U3_BRANCH]), 1)
-        finally:
-            census.HERE = old
-        # Every harness in exactly one job; 21 or 22 per job, so the worst job (all at the
-        # 600 s timeout, one CBMC at a time) needs 220 minutes of the 260-minute Run step.
-        plan = census.census_plan(self.configs, self.rows, ["U3"])
-        names = [h for job in plan for h in job["harnesses"]]
-        self.assertEqual(sorted(names), sorted(r["harness"] for r in self.rows))
-        self.assertEqual({len(job["harnesses"]) for job in plan}, {21, 22})
-        self.assertLess(22 * 600 / 60 + 15, 260)
+    def test_gate(self):
+        control = self.root / "ctl"
+        for name in self.request["inputs_sha256"]:
+            target = control / "ch8-ub-census" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(Path(HERE) / name, target)
+        request = control / "ch8-ub-census" / "RUN-REQUEST.json"
+        runner = control / "ch8-ub-census" / "census.py"
+        outputs = self.root / "output"
+        ref = "refs/heads/" + U3B_BRANCH
+        for go, branch, want in ((False, ref, 1), (True, "refs/heads/main", 1), (True, ref, 0)):
+            census.write_json(request, dict(self.request, go=go, attempt=int(go)))
+            proc = subprocess.run([sys.executable, "-I", runner, "gate", "--ref", branch,
+                                   "--github-output", outputs], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
+        values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+        self.assertEqual((values["census_count"], values["controls_count"], values["discover"],
+                          values["pr_control_hosts"], values["reuse_runs"]),
+                         ("5", "0", "false", "{}", "[]"))
+        self.assertEqual(json.loads(values["census_matrix"])["include"], [
+            dict(config="U3B", partition=0, shard=i, id=f"U3B-s{i}", mode="subset", prc="no")
+            for i in range(1, 6)])
 
-    def test_workflow_prepares_u3_and_its_pr752_controls(self):
-        """The census job's prepare if/elif/else and the pr752 step, with the matrix entries
-        the gate writes for the committed request, as the runner would execute them."""
-        wf = self.workflow()
-        steps = {st["name"]: st for st in wf["jobs"]["census"]["steps"]}
-        script = steps["Prepare the invocation"]["run"]
-        block = script[script.index("if [[ "):script.index("\nfi\n") + 4]
-        prc_step = steps["Run the pr752 controls under kani_smallsort_controls (Kani already "
-                         "built)"]
-        self.assertEqual(prc_step["if"], "matrix.prc == 'yes'")
-        prc_block = prc_step["run"].split("\ncp ")[0]
+    def test_workflow_prepares_exact_u3b_argv(self):
+        steps = self.workflow()["jobs"]["census"]["steps"]
+        step = next(s for s in steps if s["name"] == "Prepare the invocation")
+        block = step["run"][step["run"].index("if [[ "):].split("\nfi\n")[0] + "\nfi\n"
+        (self.root / "ctl").symlink_to(Path(HERE).parent)
         matrix = json.loads(census.gate_outputs(self.request, self.configs, self.rows)
                             ["census_matrix"])["include"]
-        by_id = {m["id"]: m for m in matrix}
-        base = os.path.join(self.tmp, "runner")
-        os.makedirs(base)
-        os.symlink(self.std, os.path.join(base, "head"))
-        os.symlink(os.path.dirname(HERE), os.path.join(base, "ctl"))
-        for inv in ("U3-p1s1", "U3-p4s3"):
-            entry = by_id[inv]
-            text = block
-            for key, value in entry.items():
-                text = text.replace("${{ matrix.%s }}" % key, str(value))
-            self.assertNotIn("${{", text)
-            out = os.path.join(base, inv)
-            subprocess.run(["bash", "-euo", "pipefail", "-c", text], cwd=base, check=True,
-                           env=dict(os.environ, out=out), capture_output=True)
-            req = census.load_json(os.path.join(out, "request.json"))
-            n = len(req["harnesses"])
-            self.assertEqual((req["invocation"], req["kind"], req["config"], req["kani_key"],
-                              req["kani"]["commit"], req["std_commit"]),
-                             (inv, "census", "U3", "u3", U3_KANI,
-                              self.configs["std"]["census_commit"]))
+        for entry in matrix:
+            script = block
+            for name, value in entry.items():
+                script = script.replace("${{ matrix.%s }}" % name, str(value))
+            out = self.root / entry["id"]
+            subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=self.root,
+                           env=dict(os.environ, out=str(out)), capture_output=True, check=True)
+            req = census.load_json(out / "request.json")
+            self.assertEqual((req["invocation"], req["kani"]["commit"], req["std_commit"]),
+                             (entry["id"], U3B_KANI, self.configs["std"]["census_commit"]))
             self.assertEqual((req["jobs"], req["rss_cap_kib"], req["memguard_min_available_kib"],
                               req["harness_timeout"]), (1, 13631488, 1048576, "600s"))
-            args = open(os.path.join(out, "kani-args.txt")).read().splitlines()
-            self.assertEqual(args, req["kani_args"])
-            self.assertEqual(args[0:2 * n:2], ["--harness"] * n)
-            self.assertEqual(args[2 * n:], ["--exact", "--jobs=1", "--output-format=terse",
-                                            "-Z", "uninit-checks", "--harness-timeout", "600s",
-                                            "-Z", "export-json", "--export-json",
-                                            os.path.join(out, "export.json"),
-                                            "--output-into-files"])
-            env = open(os.path.join(out, "env.sh")).read()
-            self.assertIn("export KANI_REPO_URL=https://github.com/Tiramisu-Cake/kani.git\n", env)
-            self.assertIn(f"export KANI_TOML_FILE={out}/kani-version.toml\n", env)
-            # run-kani.sh reads the commit with this exact grep/sed pair.
-            sed = subprocess.run(["bash", "-c", "grep '^commit *=' \"$1\" | "
-                                  "sed 's/^commit *= *\"\\(.*\\)\"/\\1/'", "_",
-                                  os.path.join(out, "kani-version.toml")],
-                                 capture_output=True, text=True, check=True).stdout.strip()
-            self.assertEqual(sed, U3_KANI)
-        entry = by_id["U3-p4s3"]
-        text = prc_block
-        for key, value in entry.items():
-            text = text.replace("${{ matrix.%s }}" % key, str(value))
-        text = text.replace("$RUNNER_TEMP", base)
-        self.assertNotIn("${{", text)
-        subprocess.run(["bash", "-euo", "pipefail", "-c", text], cwd=base, check=True,
-                       capture_output=True)
-        req = census.load_json(os.path.join(base, "census", "U3-prc", "request.json"))
-        self.assertEqual((req["kind"], req["config"], req["rustflags"], req["partition"],
-                          req["std_commit"], req["kani"]["commit"]),
-                         ("prcontrol", "U3", "--cfg kani_smallsort_controls", 0,
-                          self.configs["std"]["census_commit"], U3_KANI))
-        self.assertEqual([h["harness"] for h in req["harnesses"]],
-                         [h["harness"] for h in self.configs["pr_controls"]["harnesses"]])
-        self.assertIn("-Z", req["kani_args"])
-        self.assertIn("uninit-checks", req["kani_args"])
+            expected = self.jobs[entry["shard"] - 1]["harnesses"]
+            args = (out / "kani-args.txt").read_text().splitlines()
+            self.assertEqual(args[:22:2], ["--harness"] * 11)
+            self.assertEqual(args[1:22:2], expected)
+            self.assertEqual(args[22:], ["--exact", "--jobs=1", "--output-format=terse",
+                                         "-Z", "uninit-checks", "--harness-timeout", "600s",
+                                         "-Z", "export-json", "--export-json",
+                                         str(out / "export.json"), "--output-into-files"])
+            self.assertIn('commit = "' + U3B_KANI + '"', (out / "kani-version.toml").read_text())
 
-    def test_u3_controls(self):
-        out = os.path.join(self.tmp, "controls-u3")
-        self.assertEqual(census.main(["control", "--kani", "u3", "--std", self.std,
-                                      "--out", out]), 0)
-        self.assertEqual(open(os.path.join(out, "invocations.txt")).read().split(),
-                         ["u3-off", "u3-U3"])
-        roots = ["slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04",
-                 "slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04_unwritten"]
-        for inv, flags in (("u3-off", []), ("u3-U3", ["-Z", "uninit-checks"])):
-            req = census.load_json(os.path.join(out, inv, "request.json"))
-            self.assertEqual((req["kind"], req["flags"], req["kani"]["commit"],
-                              req["std_commit"], req["std_tree"]),
-                             ("control", flags, U3_KANI, self.configs["std"]["control_commit"],
-                              self.configs["std"]["control_tree"]))
-            self.assertEqual([h["harness"] for h in req["harnesses"]], roots)
-            self.assertEqual([h["mutant"] for h in req["harnesses"]], [False, True])
-            self.assertEqual({h["class"] for h in req["harnesses"]}, {"uninit"})
-        # The marked uninit read of the control file (ub_census.rs blob be89758eb1): line 110.
-        text = open(os.path.join(self.std, req["control_file"])).read().splitlines()
-        self.assertEqual(req["read_lines"]["uninit"], 110)
-        self.assertIn("ub-census-read: uninit", text[109])
-        self.assertIn("unsafe { *dst.add(index) }", text[109])
-        for kani in ("pin", "v2b", "u2"):
-            self.assertNotEqual(census.main(["control", "--kani", kani, "--std", self.std,
-                                             "--out", out + kani]), 0)
+    def test_collect_aggregate_and_compare(self):
+        inputs, summary = self.root / "in", self.root / "summary"
+        request_path = str(Path(HERE) / "RUN-REQUEST.json")
+        red = next(n for n, row in self.baseline.items() if row["group"] == "P::CMP")
+        unsupported = self.subset["affected"][0]
+        timeout = self.subset["affected"][1]
+        self.assertNotEqual(red, unsupported)
+        for job in self.jobs:
+            inv = job["id"]
+            out = inputs / f"ub-census-{inv}" / inv
+            self.assertEqual(census.main(["prepare", "--config", "U3B", "--subset-shard",
+                                          str(job["shard"]), "--request", request_path,
+                                          "--std", self.std, "--out", str(out)]), 0)
+            req = census.load_json(out / "request.json")
+            entries = []
+            for name in job["harnesses"]:
+                old = self.baseline[name]
+                if name == red:
+                    failed = [prop("a.unsupported.1", "unsupported_construct", "pointer call"),
+                              prop("b.safety_check.1", "safety_check", "synthetic failed check",
+                                   line="99")]
+                elif name == unsupported or old["outcome"] == "FAILED":
+                    file, line = old["failed_location"].rsplit(":", 1)
+                    failed = [prop(old["failed_id"], old["failed_class"],
+                                   old["failed_description"], file, line)] * int(old["n_failed"])
+                else:
+                    failed = []
+                entries.append(export_entry(name, verdict="FAILURE" if failed else "SUCCESS",
+                                            kind="TIMEOUT" if name == timeout else "COMPLETED",
+                                            failed=failed))
+            census.write_json(out / "export.json", export_doc(req, entries, run_state="COMPLETE"))
+            census.write_json(out / "kani.json", {
+                "head": U3B_KANI, "tree": req["kani"]["tree"], "dirty_tracked_files": 0,
+                "toolchain": "nightly-2026-11-21-x86_64-unknown-linux-gnu (overridden)",
+                "cbmc": "6.11.0 (cbmc-6.11.0)"})
+            census.write_json(out / "std.json", {"head": req["std_commit"], "tree": req["std_tree"]})
+            self.assertEqual(census.main(["collect", "--out", str(out)]), 0)
+        aggregate = ["aggregate", "--input", str(inputs), "--request", request_path,
+                     "--run-id", "99", "--out", str(summary)]
+        self.assertEqual(census.main(aggregate), 0)
+        self.assertEqual(census.load_json(summary / "aggregate.json")["coverage"], {"U3B": 55})
 
-    def test_aggregate_of_a_full_u3_run(self):
-        this = os.path.join(self.tmp, "in")
-        prep = os.path.join(self.tmp, "prep")
-        matrix = json.loads(census.gate_outputs(self.request, self.configs, self.rows)
-                            ["census_matrix"])["include"]
-        request_path = os.path.join(self.tmp, "request.json")
-        census.write_json(request_path, self.request)
-        for m in matrix:
-            out = os.path.join(prep, m["id"])
-            self.assertEqual(census.main(["prepare", "--config", "U3", "--partition",
-                                          str(m["partition"]), "--shard", str(m["shard"]),
-                                          "--std", self.std, "--out", out]), 0)
-            req = census.load_json(os.path.join(out, "request.json"))
-            CrossRunAggregateTests.write_inv(os.path.join(this, "ub-census-" + m["id"], m["id"]),
-                                             req)
-            if m["prc"] == "yes":
-                pout = os.path.join(prep, "U3-prc")
-                self.assertEqual(census.main(["prepare", "--config", "U3", "--pr-controls",
-                                              "--request", request_path, "--std", self.std,
-                                              "--out", pout]), 0)
-                preq = census.load_json(os.path.join(pout, "request.json"))
-                CrossRunAggregateTests.write_inv(
-                    os.path.join(this, "ub-census-" + m["id"], "U3-prc"), preq)
-        ctl = os.path.join(this, "ub-census-controls-u3", "controls-u3")
-        self.assertEqual(census.main(["control", "--kani", "u3", "--std", self.std,
-                                      "--out", ctl]), 0)
-        for inv in ("u3-off", "u3-U3"):
-            req = census.load_json(os.path.join(ctl, inv, "request.json"))
-            CrossRunAggregateTests.write_inv(os.path.join(ctl, inv), req)
-        write(os.path.join(this, "ub-census-discover", "std-partitions.tsv"),
-              "harness\tkind\tlist_index\tstd_partition\n" + "".join(
-                  f"{r['harness']}\t{r['kind']}\t{i}\t"
-                  f"{2 if r['kind'] == 'standard-harnesses' else 4}\n"
-                  for i, r in enumerate(self.rows)))
-        dst = os.path.join(self.tmp, "sum")
-        rc = census.main(["aggregate", "--input", this, "--request", request_path,
-                          "--run-id", "99", "--out", dst])
-        meta = census.load_json(os.path.join(dst, "aggregate.json"))
-        self.assertEqual(rc, 0, meta["identity_problems"])
-        self.assertEqual(meta["coverage"], {"U3": 255})
-        rows = list(csv.DictReader(open(os.path.join(dst, "ub-census.csv"))))
-        census_rows = [r for r in rows if r["partition"] != "0"]
-        self.assertEqual(sorted(r["harness"] for r in census_rows),
-                         sorted(r["harness"] for r in self.rows))
-        self.assertEqual({(r["config"], r["kani_commit"]) for r in census_rows},
-                         {("U3", U3_KANI)})
-        self.assertEqual(len([r for r in rows if r["invocation"] == "U3-prc"]), 2)
-        self.assertEqual({r["invocation"] for r in rows if r["partition"] == "0"},
-                         {"U3-prc", "u3-off", "u3-U3"})
-        # A U3 row measured with another Kani leaves the counts.
-        path = os.path.join(this, "ub-census-U3-p2s1", "U3-p2s1", "request.json")
-        doc = census.load_json(path)
-        doc["kani"] = dict(doc["kani"], commit=U3_PARENT)
-        census.write_json(path, doc)
-        rc = census.main(["aggregate", "--input", this, "--request", request_path,
-                          "--run-id", "99", "--out", dst + "2"])
-        meta = census.load_json(os.path.join(dst + "2", "aggregate.json"))
-        self.assertEqual(rc, 1)
-        self.assertTrue(any("U3-p2s1: Kani commit " + U3_PARENT in p
-                            for p in meta["identity_problems"]), meta["identity_problems"])
+        def compare():
+            return subprocess.run([sys.executable, "-B", Path(HERE) / "compare-u3b.py",
+                                   summary, inputs], capture_output=True, text=True)
 
-    def test_u3_kani_commit(self):
-        """With CENSUS_KANI_REPO naming a local Kani clone that has the U3 commit: its parent is
-        the upstream merge and its only change is rust-toolchain.toml, byte for byte the pin's."""
+        proc = compare()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        with (summary / "u3b-coverage.csv").open(newline="") as handle:
+            rows = {r["harness"]: r for r in csv.DictReader(handle)}
+        self.assertEqual(set(rows), set(self.baseline))
+        self.assertEqual(rows[red]["u3b_outcome"], "FAILED")
+        self.assertEqual(rows[timeout]["u3b_outcome"], "TIMEOUT")
+        self.assertEqual(rows[unsupported]["u3b_outcome"], "UNSUPPORTED")
+        self.assertEqual(rows[unsupported]["u3b_failed_description"],
+                         rows[unsupported]["u3_failed_description"])
+        new_failed, = census.load_json(summary / "u3b-new-failed.json")
+        self.assertEqual((new_failed["harness"], len(new_failed["checks"])), (red, 2))
+        md = (summary / "U3B-COVERAGE.md").read_text()
+        self.assertIn("library/core/src/x.rs:99", md)
+        self.assertIn("All five controls matched.", md)
+
+        broken = inputs / "ub-census-U3B-s1" / "U3B-s1"
+        export_path = broken / "export.json"
+        original = census.load_json(export_path)
+        for variant in (None, dict(original, run_state="PARTIAL"), dict(original, harnesses=None)):
+            if variant is None:
+                export_path.unlink()
+            else:
+                census.write_json(export_path, variant)
+            failure = compare()
+            self.assertEqual(failure.returncode, 1, failure.stdout + failure.stderr)
+            with (summary / "u3b-coverage.csv").open(newline="") as handle:
+                self.assertEqual(sum(r["u3b_outcome"] == "UNAVAILABLE"
+                                     for r in csv.DictReader(handle)), 11)
+        census.write_json(export_path, original)
+        (broken / "memguard.dead").write_text("2\n")
+        self.assertEqual(compare().returncode, 1)
+        self.assertIn("memguard exited early", (summary / "U3B-COVERAGE.md").read_text())
+        (broken / "memguard.dead").unlink()
+        ident_path = broken / "kani.json"
+        census.write_json(ident_path, dict(census.load_json(ident_path), head=U3_KANI))
+        self.assertEqual(census.main(["collect", "--out", str(broken)]), 0)
+        self.assertEqual(census.main(aggregate), 1)
+        self.assertEqual(compare().returncode, 1)
+
+    def test_kani_objects_and_patch(self):
         repo = os.environ.get("CENSUS_KANI_REPO")
         if not repo:
             self.skipTest("CENSUS_KANI_REPO not set")
 
         def git(*args):
-            return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
-                                  check=True).stdout
-        head = git("cat-file", "-p", U3_KANI).splitlines()
-        self.assertEqual(head[:2], [f"tree {U3_TREE}", f"parent {U3_PARENT}"])
-        self.assertFalse(any(line.startswith("parent ") for line in head[2:]))
-        self.assertEqual(git("diff-tree", "-r", "--no-abbrev", U3_PARENT, U3_KANI).splitlines(),
-                         [":100644 100644 864a9691aa2c3f1a51f652bc52c388cdad51edb6 "
-                          f"{PIN_TOOLCHAIN_BLOB} M\trust-toolchain.toml"])
-        self.assertEqual(git("rev-parse", f"{PIN}:rust-toolchain.toml").strip(),
+            return subprocess.check_output(["git", "-C", repo, *args])
+
+        packaged = Path(HERE) / "kani-u3b"
+        upstream = ["e00f4e99d2", "2548c48b87", "f2c0c73522"]
+        head = U3B_KANI
+        for source in ["toolchain", *reversed(upstream)]:
+            commit = packaged / f"{source}.commit"
+            self.assertEqual(git("hash-object", "-t", "commit", str(commit)).decode().strip(), head)
+            self.assertEqual(git("cat-file", "commit", head), commit.read_bytes())
+            if source != "toolchain":
+                flags = ["--no-ext-diff", "--no-renames", "--binary", "--full-index"]
+                self.assertEqual(git("diff", *flags, f"{head}^", head),
+                                 git("diff", *flags, f"{source}^", source))
+            head = git("rev-parse", f"{head}^").decode().strip()
+        self.assertEqual(head, git("rev-parse", "20b7531064").decode().strip())
+        self.assertEqual(git("diff", "--no-ext-diff", "--no-renames", "--binary", "--full-index",
+                             head, U3B_KANI), (packaged / "input.patch").read_bytes())
+        self.assertEqual(git("rev-parse", f"{U3B_KANI}:rust-toolchain.toml").decode().strip(),
                          PIN_TOOLCHAIN_BLOB)
-        self.assertIn('channel = "nightly-2026-11-21"',
-                      git("cat-file", "-p", PIN_TOOLCHAIN_BLOB))
 
 
 for _cls in list(globals().values()):
     if (isinstance(_cls, type) and issubclass(_cls, unittest.TestCase)
-            and _cls is not U3Tests):
+            and _cls is not U3BTests):
         n8_fixture(_cls)
 del _cls
 

@@ -5,8 +5,8 @@
 # which come from earlier runs of this workflow ("reuse"); the jobs not named do not start.
 # "run.census_retry" reruns an explicit list of rows of one reused run with resources of its
 # own (jobs <config>-r<k>); the aggregate replaces exactly those rows. "run.census_subset" runs
-# an explicit harness list for some configs (jobs <config>-s<k>); census.py carry completes them
-# offline from the previous census. "run.pr_controls" adds, after the main invocation of one job
+# an explicit harness list for some configs (jobs <config>-s<k>). This comparison uses only the
+# measured subset. "run.pr_controls" adds, after the main invocation of one job
 # per config, the pr752 negative controls compiled under kani_smallsort_controls.
 # Every Kani invocation goes through the organizers' scripts/run-kani.sh; see
 # ch8-ub-census/run-invocation.sh.
@@ -14,7 +14,7 @@ name: CH8 UB census
 
 on:
   push:
-    branches: ['ci/ch8-ub-census-20261208']
+    branches: ['ci/ch8-ub-census-u3b-20261210']
     paths: ['ch8-ub-census/RUN-REQUEST.json']
 
 permissions:
@@ -348,6 +348,14 @@ jobs:
             --request ctl/ch8-ub-census/RUN-REQUEST.json --reuse-root "$RUNNER_TEMP/reuse" \
             --run-id "$GITHUB_RUN_ID" --out "$RUNNER_TEMP/summary" || rc=$?
           cat "$RUNNER_TEMP/summary/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+      - name: Compare the measured rows with U3
+        if: always()
+        run: |
+          rc=0
+          python3 -B ctl/ch8-ub-census/compare-u3b.py "$RUNNER_TEMP/summary" \
+            "$RUNNER_TEMP/in" || rc=$?
+          cat "$RUNNER_TEMP/summary/U3B-COVERAGE.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$rc"
       - name: Upload summary
         if: always()
