@@ -24,11 +24,11 @@ import census  # noqa: E402
 
 PIN = "87c87010eda7797d7fa14033ca68bcbe17184a63"
 
-# The committed configs.json and RUN-REQUEST.json name the U3B subset.
+# The committed configs.json and RUN-REQUEST.json replay the U3B subset.
 # The mechanism tests below (subset, retry, reuse, carry, pr752 controls for several configs,
 # validity controls) were written against the N8 configs, which exercise every code path of
 # census.py; they run against byte copies of the N8 files of W8d c17e9209c9 in previous/n8/.
-# U3BTests checks the committed inputs and runs a synthetic comparison.
+# NoBarrierTests checks the committed inputs and runs a synthetic comparison.
 N8_DIR = os.path.join(HERE, "previous", "n8")
 _N8_ACTIVE = [False]
 _LOAD_CONFIGS = census.load_configs
@@ -2601,14 +2601,15 @@ class CarryTests(unittest.TestCase):
             self.assertIn("## Carry checks\n\nFAILED:", md)
 
 
-U3B_BRANCH = "ci/ch8-ub-census-u3b-20261210"
+NOBARRIER_BRANCH = "ci/ch8-ub-census-nobarrier-20261211"
 U3B_KANI = "c0fa6156e1d682354fef6b5000af8279a9be80b7"
+NOBARRIER_KANI = "469af0c5ea64931f8de0bcfc66e9b9c0385b2b49"
 U3_KANI = "6205759270b714bfdbd216e09888ee1e99bfe83e"
 PIN_TOOLCHAIN_BLOB = "7f0da183eccb81b65dbcf69b81cf4f39c4b78304"
 
 
-class U3BTests(unittest.TestCase):
-    """The committed stage B experiment, using the ordinary runner's subset mode."""
+class NoBarrierTests(unittest.TestCase):
+    """The no-barrier diagnostic experiment on the unchanged U3B subset."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -2632,7 +2633,7 @@ class U3BTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256((Path(HERE) / name).read_bytes()).hexdigest(),
                              digest, name)
         self.assertEqual((req["branch"], req["go"], req["attempt"], req["reuse"],
-                          req["proof_credit"]), (U3B_BRANCH, False, 0, [], "NONE"))
+                          req["proof_credit"]), (NOBARRIER_BRANCH, False, 0, [], "NONE"))
         self.assertEqual(req["run"], {"census_configs": [], "controls": [], "discover": False,
                                       "census_subset": self.subset})
         self.assertEqual(census.check_selection(req, self.configs), [])
@@ -2652,8 +2653,10 @@ class U3BTests(unittest.TestCase):
                          {n for n, r in self.baseline.items() if r["outcome"] == "UNSUPPORTED"})
         wf = self.workflow()
         self.assertEqual(wf.get("on", wf.get(True))["push"],
-                         {"branches": [U3B_BRANCH], "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
+                         {"branches": [NOBARRIER_BRANCH], "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
         self.assertEqual(wf["env"]["STD_CENSUS_SHA"], self.configs["std"]["census_commit"])
+        self.assertEqual(wf["env"]["KANI_NOBARRIER_SHA"], NOBARRIER_KANI)
+        self.assertIn("diagnostic-controls", wf["jobs"]["census"]["needs"])
         census_job = wf["jobs"]["census"]
         self.assertEqual(census_job["timeout-minutes"], 345)
         self.assertEqual(next(s["timeout-minutes"] for s in census_job["steps"]
@@ -2668,7 +2671,7 @@ class U3BTests(unittest.TestCase):
         request = control / "ch8-ub-census" / "RUN-REQUEST.json"
         runner = control / "ch8-ub-census" / "census.py"
         outputs = self.root / "output"
-        ref = "refs/heads/" + U3B_BRANCH
+        ref = "refs/heads/" + NOBARRIER_BRANCH
         for go, branch, want in ((False, ref, 1), (True, "refs/heads/main", 1), (True, ref, 0)):
             census.write_json(request, dict(self.request, go=go, attempt=int(go)))
             proc = subprocess.run([sys.executable, "-I", runner, "gate", "--ref", branch,
@@ -2679,10 +2682,10 @@ class U3BTests(unittest.TestCase):
                           values["pr_control_hosts"], values["reuse_runs"]),
                          ("5", "0", "false", "{}", "[]"))
         self.assertEqual(json.loads(values["census_matrix"])["include"], [
-            dict(config="U3B", partition=0, shard=i, id=f"U3B-s{i}", mode="subset", prc="no")
+            dict(config="NOBARRIER", partition=0, shard=i, id=f"NOBARRIER-s{i}", mode="subset", prc="no")
             for i in range(1, 6)])
 
-    def test_workflow_prepares_exact_u3b_argv(self):
+    def test_workflow_prepares_exact_u3b_argv_on_diagnostic_pin(self):
         steps = self.workflow()["jobs"]["census"]["steps"]
         step = next(s for s in steps if s["name"] == "Prepare the invocation")
         block = step["run"][step["run"].index("if [[ "):].split("\nfi\n")[0] + "\nfi\n"
@@ -2698,7 +2701,7 @@ class U3BTests(unittest.TestCase):
                            env=dict(os.environ, out=str(out)), capture_output=True, check=True)
             req = census.load_json(out / "request.json")
             self.assertEqual((req["invocation"], req["kani"]["commit"], req["std_commit"]),
-                             (entry["id"], U3B_KANI, self.configs["std"]["census_commit"]))
+                             (entry["id"], NOBARRIER_KANI, self.configs["std"]["census_commit"]))
             self.assertEqual((req["jobs"], req["rss_cap_kib"], req["memguard_min_available_kib"],
                               req["harness_timeout"]), (1, 13631488, 1048576, "600s"))
             expected = self.jobs[entry["shard"] - 1]["harnesses"]
@@ -2709,7 +2712,7 @@ class U3BTests(unittest.TestCase):
                                          "-Z", "uninit-checks", "--harness-timeout", "600s",
                                          "-Z", "export-json", "--export-json",
                                          str(out / "export.json"), "--output-into-files"])
-            self.assertIn('commit = "' + U3B_KANI + '"', (out / "kani-version.toml").read_text())
+            self.assertIn('commit = "' + NOBARRIER_KANI + '"', (out / "kani-version.toml").read_text())
 
     def test_collect_aggregate_and_compare(self):
         inputs, summary = self.root / "in", self.root / "summary"
@@ -2721,7 +2724,7 @@ class U3BTests(unittest.TestCase):
         for job in self.jobs:
             inv = job["id"]
             out = inputs / f"ub-census-{inv}" / inv
-            self.assertEqual(census.main(["prepare", "--config", "U3B", "--subset-shard",
+            self.assertEqual(census.main(["prepare", "--config", "NOBARRIER", "--subset-shard",
                                           str(job["shard"]), "--request", request_path,
                                           "--std", self.std, "--out", str(out)]), 0)
             req = census.load_json(out / "request.json")
@@ -2741,61 +2744,114 @@ class U3BTests(unittest.TestCase):
                 entries.append(export_entry(name, verdict="FAILURE" if failed else "SUCCESS",
                                             kind="TIMEOUT" if name == timeout else "COMPLETED",
                                             failed=failed))
-            census.write_json(out / "export.json", export_doc(req, entries, run_state="COMPLETE"))
+            export = export_doc(req, entries, run_state="COMPLETE")
+            export["tools"] = {"cbmc": "6.11.0 (cbmc-6.11.0)",
+                               "rustc": "1.102.0-nightly (c7d5ba59d 2026-11-20)"}
+            census.write_json(out / "export.json", dict(export, kani_commit_dirty=False))
             census.write_json(out / "kani.json", {
-                "head": U3B_KANI, "tree": req["kani"]["tree"], "dirty_tracked_files": 0,
+                "head": NOBARRIER_KANI, "tree": req["kani"]["tree"], "dirty_tracked_files": 0,
                 "toolchain": "nightly-2026-11-21-x86_64-unknown-linux-gnu (overridden)",
                 "cbmc": "6.11.0 (cbmc-6.11.0)"})
+            census.write_json(out / "measurement.json", {
+                "schema": "kani3300-nobarrier-telemetry-v1",
+                "invocation": inv,
+                "rows": {name: {"compile_s": 24.0, "compile_scope": "shared_std_repeat",
+                                 "symex_s": 0.7, "solver_s": 1.2, "peak_rss_kib": 1048576,
+                                 "cutoff": {"kind": "HARNESS_TIMEOUT", "evidence": "fixture"}
+                                 if name == timeout else None}
+                         for name in job["harnesses"]},
+            })
             census.write_json(out / "std.json", {"head": req["std_commit"], "tree": req["std_tree"]})
             self.assertEqual(census.main(["collect", "--out", str(out)]), 0)
         aggregate = ["aggregate", "--input", str(inputs), "--request", request_path,
                      "--run-id", "99", "--out", str(summary)]
         self.assertEqual(census.main(aggregate), 0)
-        self.assertEqual(census.load_json(summary / "aggregate.json")["coverage"], {"U3B": 55})
+        self.assertEqual(census.load_json(summary / "aggregate.json")["coverage"], {"NOBARRIER": 55})
 
         def compare():
-            return subprocess.run([sys.executable, "-B", Path(HERE) / "compare-u3b.py",
+            return subprocess.run([sys.executable, "-B", Path(HERE) / "compare-nobarrier.py",
                                    summary, inputs], capture_output=True, text=True)
 
         proc = compare()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        with (summary / "u3b-coverage.csv").open(newline="") as handle:
+        with (summary / "nobarrier-comparison.csv").open(newline="") as handle:
             rows = {r["harness"]: r for r in csv.DictReader(handle)}
         self.assertEqual(set(rows), set(self.baseline))
-        self.assertEqual(rows[red]["u3b_outcome"], "FAILED")
-        self.assertEqual(rows[timeout]["u3b_outcome"], "TIMEOUT")
-        self.assertEqual(rows[unsupported]["u3b_outcome"], "UNSUPPORTED")
-        self.assertEqual(rows[unsupported]["u3b_failed_description"],
-                         rows[unsupported]["u3_failed_description"])
-        new_failed, = census.load_json(summary / "u3b-new-failed.json")
-        self.assertEqual((new_failed["harness"], len(new_failed["checks"])), (red, 2))
-        md = (summary / "U3B-COVERAGE.md").read_text()
-        self.assertIn("library/core/src/x.rs:99", md)
-        self.assertIn("All five controls matched.", md)
+        self.assertEqual(rows[red]["nobarrier_outcome"], "FAILED")
+        self.assertEqual(rows[timeout]["nobarrier_outcome"], "TIMEOUT")
+        self.assertEqual(rows[unsupported]["nobarrier_outcome"], "UNSUPPORTED")
+        self.assertEqual(rows[unsupported]["failed_description"],
+                         self.baseline[unsupported]["failed_description"])
+        self.assertEqual(rows[timeout]["cutoff"], "HARNESS_TIMEOUT")
+        self.assertEqual(rows[red]["solver_s"], "1.2")
+        all_checks = census.load_json(summary / "nobarrier-failed-checks.json")
+        new_failed = next(entry for entry in all_checks if entry["harness"] == red)
+        self.assertEqual(len(new_failed["checks"]), 2)
+        self.assertEqual(new_failed["checks"][1]["line"], "99")
+        md = (summary / "NOBARRIER-MEASUREMENT.md").read_text()
+        self.assertIn("All five control outcomes matched U3B.", md)
 
-        broken = inputs / "ub-census-U3B-s1" / "U3B-s1"
+        broken = inputs / "ub-census-NOBARRIER-s1" / "NOBARRIER-s1"
         export_path = broken / "export.json"
         original = census.load_json(export_path)
-        for variant in (None, dict(original, run_state="PARTIAL"), dict(original, harnesses=None)):
+        for variant in (None, dict(original, harnesses=None), dict(original, harnesses=[])):
             if variant is None:
                 export_path.unlink()
             else:
                 census.write_json(export_path, variant)
             failure = compare()
             self.assertEqual(failure.returncode, 1, failure.stdout + failure.stderr)
-            with (summary / "u3b-coverage.csv").open(newline="") as handle:
-                self.assertEqual(sum(r["u3b_outcome"] == "UNAVAILABLE"
+            with (summary / "nobarrier-comparison.csv").open(newline="") as handle:
+                self.assertEqual(sum(r["nobarrier_outcome"] == "UNAVAILABLE"
                                      for r in csv.DictReader(handle)), 11)
+        census.write_json(export_path, dict(original, run_state="PARTIAL",
+                                             harnesses=original["harnesses"][1:]))
+        self.assertEqual(compare().returncode, 1)
+        with (summary / "nobarrier-comparison.csv").open(newline="") as handle:
+            self.assertEqual(sum(r["nobarrier_outcome"] == "UNAVAILABLE"
+                                 for r in csv.DictReader(handle)), 1)
         census.write_json(export_path, original)
         (broken / "memguard.dead").write_text("2\n")
         self.assertEqual(compare().returncode, 1)
-        self.assertIn("memguard exited early", (summary / "U3B-COVERAGE.md").read_text())
+        self.assertIn("memguard stopped early", (summary / "NOBARRIER-MEASUREMENT.md").read_text())
         (broken / "memguard.dead").unlink()
         ident_path = broken / "kani.json"
         census.write_json(ident_path, dict(census.load_json(ident_path), head=U3_KANI))
         self.assertEqual(census.main(["collect", "--out", str(broken)]), 0)
         self.assertEqual(census.main(aggregate), 1)
         self.assertEqual(compare().returncode, 1)
+
+    def test_diagnostic_controls_require_exact_property_and_site(self):
+        tool = Path(HERE) / "check-nobarrier-controls.py"
+        source = (Path(HERE) / "nobarrier_controls.rs").read_text().splitlines()
+        props = [
+            ("plain_reaches_assertion", "expect-plain-assertion", "assertion",
+             "nobarrier_plain_result"),
+            ("union_keeps_barrier", "expect-union-barrier", "unsupported_construct",
+             "Kani does not support memory initialization checks across calls through function pointers."),
+        ]
+        entries = [
+            export_entry(name, verdict="FAILURE",
+                         failed=[prop(f"{name}.{cls}.1", cls, message, "nobarrier_controls.rs",
+                                      str(next(i for i, text in enumerate(source, 1) if marker in text)))])
+            for name, marker, cls, message in props
+        ]
+        export = {
+            "run_state": "COMPLETE", "kani_commit": NOBARRIER_KANI, "kani_commit_dirty": False,
+            "tools": {"cbmc": "6.11.0 (cbmc-6.11.0)"}, "harnesses": entries,
+        }
+        path = self.root / "control.json"
+        bad_check = dict(entries[1]["failed_properties"][0], line="1")
+        variants = [(export, 0), (dict(export, run_state="PARTIAL"), 1),
+                    (dict(export, harnesses=None), 1),
+                    (dict(export, kani_commit=U3B_KANI), 1),
+                    (dict(export, harnesses=[entries[0],
+                                             dict(entries[1], failed_properties=[bad_check])]), 1)]
+        for document, want in variants:
+            census.write_json(path, document)
+            proc = subprocess.run([sys.executable, "-B", tool, path],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
 
     def test_kani_objects_and_patch(self):
         repo = os.environ.get("CENSUS_KANI_REPO")
@@ -2820,13 +2876,21 @@ class U3BTests(unittest.TestCase):
         self.assertEqual(head, git("rev-parse", "20b7531064").decode().strip())
         self.assertEqual(git("diff", "--no-ext-diff", "--no-renames", "--binary", "--full-index",
                              head, U3B_KANI), (packaged / "input.patch").read_bytes())
-        self.assertEqual(git("rev-parse", f"{U3B_KANI}:rust-toolchain.toml").decode().strip(),
+        self.assertEqual(git("rev-parse", f"{NOBARRIER_KANI}:rust-toolchain.toml").decode().strip(),
                          PIN_TOOLCHAIN_BLOB)
+        diagnostic = Path(HERE) / "kani-nobarrier"
+        commit = diagnostic / "nobarrier.commit"
+        self.assertEqual(git("hash-object", "-t", "commit", str(commit)).decode().strip(),
+                         NOBARRIER_KANI)
+        self.assertEqual(git("cat-file", "commit", NOBARRIER_KANI), commit.read_bytes())
+        self.assertEqual(git("rev-parse", f"{NOBARRIER_KANI}^").decode().strip(), U3B_KANI)
+        self.assertEqual(git("diff", *flags, head, NOBARRIER_KANI),
+                         (diagnostic / "input.patch").read_bytes())
 
 
 for _cls in list(globals().values()):
     if (isinstance(_cls, type) and issubclass(_cls, unittest.TestCase)
-            and _cls is not U3BTests):
+            and _cls is not NoBarrierTests):
         n8_fixture(_cls)
 del _cls
 

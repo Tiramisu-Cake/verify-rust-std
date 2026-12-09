@@ -14,7 +14,7 @@ name: CH8 UB census
 
 on:
   push:
-    branches: ['ci/ch8-ub-census-u3b-20261210']
+    branches: ['ci/ch8-ub-census-nobarrier-20261211']
     paths: ['ch8-ub-census/RUN-REQUEST.json']
 
 permissions:
@@ -30,6 +30,7 @@ defaults:
 
 env:
   STD_CENSUS_SHA: ba127f03ae0e850257ffa8f280a82c53b784b289
+  KANI_NOBARRIER_SHA: 469af0c5ea64931f8de0bcfc66e9b9c0385b2b49
   STD_CONTROL_SHA: 14ac8cfc3a8ad883e52508e7442e69181fd5d211
 
 jobs:
@@ -111,9 +112,66 @@ jobs:
           path: ${{ runner.temp }}/discover
           retention-days: 30
 
+  diagnostic-controls:
+    name: Diagnostic fn-pointer controls
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+    steps:
+      - name: Remove unnecessary software to free up disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup
+          df -h
+      - name: Checkout census branch
+        uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Checkout the pinned diagnostic Kani
+        uses: actions/checkout@v4
+        with:
+          repository: Tiramisu-Cake/kani
+          ref: ${{ env.KANI_NOBARRIER_SHA }}
+          path: kani
+          submodules: recursive
+          persist-credentials: false
+      - name: Build the diagnostic Kani
+        working-directory: kani
+        run: |
+          test "$(git rev-parse HEAD)" = "$KANI_NOBARRIER_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(jq -r .kani.nobarrier.tree ../ctl/ch8-ub-census/configs.json)"
+          source kani-dependencies
+          if ! ./scripts/check-cbmc-version.py --major "$CBMC_MAJOR" --minor "$CBMC_MINOR" ||
+             ! ./scripts/check_kissat_version.sh; then
+            ./scripts/setup/ubuntu/install_deps.sh
+          fi
+          cargo build-dev --release
+      - name: Check both expected failures before the census
+        working-directory: kani
+        run: |
+          ctl="$GITHUB_WORKSPACE/ctl/ch8-ub-census"
+          out="$RUNNER_TEMP/nobarrier-controls"
+          mkdir -p "$out"
+          status=0
+          ./scripts/kani "$ctl/nobarrier_controls.rs" -Z uninit-checks \
+            --harness-timeout 60s -Z export-json --export-json "$out/export.json" \
+            --cbmc-args --object-bits 12 || status=$?
+          echo "$status" > "$out/run.exit"
+          python3 -B "$ctl/check-nobarrier-controls.py" "$out/export.json"
+          test "$status" = 1
+      - name: Upload the diagnostic control verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nobarrier-small-controls
+          path: ${{ runner.temp }}/nobarrier-controls
+          retention-days: 30
+
   census:
     name: Census ${{ matrix.id }}
-    needs: gate
+    needs: [gate, diagnostic-controls]
     if: needs.gate.outputs.census_count != '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 345
@@ -166,6 +224,7 @@ jobs:
           install -m 0755 ctl/ch8-ub-census/cbmc_wrap.py "$RUNNER_TEMP/shim/cbmc"
           echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
       - name: Run Kani through run-kani.sh
+        id: measure
         timeout-minutes: 260
         run: |
           bash ctl/ch8-ub-census/run-invocation.sh head "$RUNNER_TEMP/census/${{ matrix.id }}"
@@ -175,6 +234,15 @@ jobs:
           python3 -I ctl/ch8-ub-census/census.py collect \
             --out "$RUNNER_TEMP/census/${{ matrix.id }}" \
             --metadata-root head/target --kani-dir head/kani_build
+      - name: Record diagnostic phase and resource observations
+        if: always()
+        env:
+          MEASURE_OUTCOME: ${{ steps.measure.outcome }}
+        run: |
+          out="$RUNNER_TEMP/census/${{ matrix.id }}"
+          if [[ -f "$out/request.json" ]]; then
+            python3 -B ctl/ch8-ub-census/measure-telemetry.py "$out" head/target "$MEASURE_OUTCOME"
+          fi
       - name: Run the pr752 controls under kani_smallsort_controls (Kani already built)
         if: matrix.prc == 'yes'
         timeout-minutes: 50
@@ -310,7 +378,7 @@ jobs:
 
   aggregate:
     name: Aggregate
-    needs: [gate, discover, census, controls]
+    needs: [gate, diagnostic-controls, discover, census, controls]
     if: always() && needs.gate.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -349,13 +417,13 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --out "$RUNNER_TEMP/summary" || rc=$?
           cat "$RUNNER_TEMP/summary/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$rc"
-      - name: Compare the measured rows with U3
+      - name: Compare the measured rows with U3B
         if: always()
         run: |
           rc=0
-          python3 -B ctl/ch8-ub-census/compare-u3b.py "$RUNNER_TEMP/summary" \
+          python3 -B ctl/ch8-ub-census/compare-nobarrier.py "$RUNNER_TEMP/summary" \
             "$RUNNER_TEMP/in" || rc=$?
-          cat "$RUNNER_TEMP/summary/U3B-COVERAGE.md" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/summary/NOBARRIER-MEASUREMENT.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$rc"
       - name: Upload summary
         if: always()

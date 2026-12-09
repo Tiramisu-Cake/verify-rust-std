@@ -745,6 +745,14 @@ def cmd_gate(args):
     expected_inputs = {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
                        "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh", WORKFLOW,
                        PREVIOUS_LIST}
+    if request.get("branch") == "ci/ch8-ub-census-nobarrier-20261211":
+        expected_inputs |= {
+            "check-nobarrier-controls.py", "compare-nobarrier.py", "measure-telemetry.py",
+            "nobarrier_controls.rs", "u3b-run-48329270466.csv",
+            "kani-nobarrier/input.patch", "kani-nobarrier/nobarrier.commit",
+        }
+        if request.get("attempt") != 1:
+            problems.append("diagnostic request attempt must be 1")
     if set(request.get("inputs_sha256", {})) != expected_inputs:
         problems.append("inputs_sha256 must list exactly " + ", ".join(sorted(expected_inputs)))
     configs = load_configs()

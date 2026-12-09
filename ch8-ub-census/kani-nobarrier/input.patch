@@ -1,0 +1,1619 @@
+diff --git a/kani-compiler/src/kani_middle/points_to/fn_ptr_target.rs b/kani-compiler/src/kani_middle/points_to/fn_ptr_target.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..01910b2a7953a197a60a450631c5f2377a527495
+--- /dev/null
++++ b/kani-compiler/src/kani_middle/points_to/fn_ptr_target.rs
+@@ -0,0 +1,254 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++
++//! Find the target of a call through a function pointer when the calling body alone proves it.
++//!
++//! The memory initialization checks follow such a call only when the function pointer has a
++//! single possible value: a constant pointing to a function, or a local whose every assignment
++//! reifies the same function item or copies such a value, and whose address is never taken. The
++//! target must also receive the call arguments as an ordinary Rust function does, so the
++//! arguments map one-to-one onto its parameters. Any other call stays unsupported.
++
++use crate::kani_middle::transform::is_adt_constructor;
++use rustc_middle::ty::{InstanceKind as InternalInstanceKind, TyCtxt, TypingEnv};
++use rustc_public::mir::{
++    BasicBlock, CastKind, ConstOperand, Local, LocalDecl, Operand, PointerCoercion, Rvalue,
++    StatementKind, TerminatorKind, alloc::GlobalAlloc, mono::Instance,
++};
++use rustc_public::rustc_internal;
++use rustc_public::ty::{Abi, ConstantKind, RigidTy, Span, Ty, TyKind};
++use std::cell::RefCell;
++use std::collections::HashMap;
++
++/// The proven target of the calls through a function pointer in a body, by the span of the call.
++///
++/// The span is what identifies a call in both the body before Kani's transformations, which the
++/// points-to analysis uses, and the instrumented body. Calls sharing a span have a target only if
++/// it is proven for each of them and it is the same.
++pub(crate) type FnPtrTargets = HashMap<Span, Option<Instance>>;
++
++/// The proven target of a call through a function pointer of type `func_ty` at `span`. Only a
++/// call of that type has a target, also when another call shares its span.
++pub(crate) fn fn_ptr_target(targets: &FnPtrTargets, func_ty: Ty, span: Span) -> Option<Instance> {
++    if !func_ty.kind().is_fn_ptr() {
++        return None;
++    }
++    targets.get(&span).copied().flatten()
++}
++
++/// The proven targets of the calls through a function pointer in a body.
++pub(crate) fn fn_ptr_call_targets(
++    tcx: TyCtxt,
++    blocks: &[BasicBlock],
++    locals: &[LocalDecl],
++    arg_count: usize,
++) -> FnPtrTargets {
++    let mut targets = FnPtrTargets::new();
++    let mut definitions = None;
++    for block in blocks {
++        let TerminatorKind::Call { func, args, .. } = &block.terminator.kind else { continue };
++        let Ok(func_ty) = func.ty(locals) else { continue };
++        if !func_ty.kind().is_fn_ptr() {
++            continue;
++        }
++        let definitions = definitions
++            .get_or_insert_with(|| LocalDefinitions::new(blocks, locals.len(), arg_count));
++        let target = definitions
++            .operand_target(func)
++            .filter(|target| receives_plain_arguments(tcx, *target, func_ty, args.len()));
++        targets
++            .entry(block.terminator.source_info.span)
++            .and_modify(|known| {
++                if *known != target {
++                    *known = None;
++                }
++            })
++            .or_insert(target);
++    }
++    targets
++}
++
++/// The assignments to each local of a body, or `None` for a local that may get its value in any
++/// other way: the return place and the arguments, a local written in part or by a call, and a
++/// local whose address is taken.
++struct LocalDefinitions<'a> {
++    definitions: Vec<Option<Vec<&'a Rvalue>>>,
++    /// The target of each local, once resolved.
++    targets: RefCell<Vec<Resolution>>,
++}
++
++#[derive(Clone, Copy)]
++enum Resolution {
++    Pending,
++    /// The local's target is being resolved: reaching it again means a cycle of copies.
++    InProgress,
++    Done(Option<Instance>),
++}
++
++impl<'a> LocalDefinitions<'a> {
++    fn new(blocks: &'a [BasicBlock], local_count: usize, arg_count: usize) -> Self {
++        let mut definitions: Vec<_> =
++            (0..local_count).map(|local| (local > arg_count).then(Vec::new)).collect();
++        let mut unknown = |local: Local| definitions[local] = None;
++        let mut plain = Vec::new();
++        for block in blocks {
++            for statement in &block.statements {
++                match &statement.kind {
++                    StatementKind::Assign(place, rvalue) => {
++                        if place.projection.is_empty() {
++                            plain.push((place.local, rvalue));
++                        } else {
++                            unknown(place.local);
++                        }
++                        if let Rvalue::Ref(_, _, borrowed) | Rvalue::AddressOf(_, borrowed) = rvalue
++                        {
++                            unknown(borrowed.local);
++                        }
++                    }
++                    StatementKind::SetDiscriminant { place, .. } => unknown(place.local),
++                    StatementKind::FakeRead(..)
++                    | StatementKind::StorageLive(..)
++                    | StatementKind::StorageDead(..)
++                    | StatementKind::PlaceMention(..)
++                    | StatementKind::AscribeUserType { .. }
++                    | StatementKind::Coverage(..)
++                    | StatementKind::Intrinsic(..)
++                    | StatementKind::ConstEvalCounter
++                    | StatementKind::Nop => {}
++                }
++            }
++            match &block.terminator.kind {
++                TerminatorKind::Call { args, destination, .. } => {
++                    unknown(destination.local);
++                    // The callee may reuse the memory of an argument that is moved into it.
++                    for arg in args {
++                        if let Operand::Move(place) = arg {
++                            unknown(place.local);
++                        }
++                    }
++                }
++                TerminatorKind::Drop { place, .. } => unknown(place.local),
++                TerminatorKind::InlineAsm { operands, .. } => {
++                    for place in operands.iter().filter_map(|operand| operand.out_place.as_ref()) {
++                        unknown(place.local);
++                    }
++                }
++                TerminatorKind::Goto { .. }
++                | TerminatorKind::SwitchInt { .. }
++                | TerminatorKind::Resume
++                | TerminatorKind::Abort
++                | TerminatorKind::Return
++                | TerminatorKind::Unreachable
++                | TerminatorKind::Assert { .. } => {}
++            }
++        }
++        for (local, rvalue) in plain {
++            if let Some(assignments) = &mut definitions[local] {
++                assignments.push(rvalue);
++            }
++        }
++        let targets = RefCell::new(vec![Resolution::Pending; local_count]);
++        LocalDefinitions { definitions, targets }
++    }
++
++    /// The function that `operand` points to.
++    fn operand_target(&self, operand: &Operand) -> Option<Instance> {
++        match operand {
++            Operand::Constant(constant) => constant_target(constant),
++            Operand::Copy(place) | Operand::Move(place) if place.projection.is_empty() => {
++                self.local_target(place.local)
++            }
++            Operand::Copy(_) | Operand::Move(_) | Operand::RuntimeChecks(_) => None,
++        }
++    }
++
++    /// The function that every assignment to `local` points it to. A use of a local in MIR reads
++    /// a value that one of its assignments wrote.
++    ///
++    /// A local that copies itself through other locals has no target, and neither has any local
++    /// copied from it, so the result does not depend on where the resolution started.
++    fn local_target(&self, local: Local) -> Option<Instance> {
++        match self.targets.borrow()[local] {
++            Resolution::Done(target) => return target,
++            Resolution::InProgress => return None,
++            Resolution::Pending => {}
++        }
++        self.targets.borrow_mut()[local] = Resolution::InProgress;
++        let target = self.definitions[local].as_ref().and_then(|assignments| {
++            let mut targets = assignments.iter().map(|rvalue| self.rvalue_target(rvalue));
++            let first = targets.next()??;
++            targets.all(|target| target == Some(first)).then_some(first)
++        });
++        self.targets.borrow_mut()[local] = Resolution::Done(target);
++        target
++    }
++
++    fn rvalue_target(&self, rvalue: &Rvalue) -> Option<Instance> {
++        match rvalue {
++            Rvalue::Use(operand, _) => self.operand_target(operand),
++            Rvalue::Cast(
++                CastKind::PointerCoercion(PointerCoercion::ReifyFnPointer(_)),
++                Operand::Constant(item),
++                _,
++            ) => reified_target(item.ty()),
++            _ => None,
++        }
++    }
++}
++
++/// The function a constant function pointer points to: its provenance is the function and its
++/// offset is zero. This is the function that codegen calls (see `codegen_alloc_pointer`).
++fn constant_target(constant: &ConstOperand) -> Option<Instance> {
++    let ConstantKind::Allocated(allocation) = constant.const_.kind() else { return None };
++    let [(0, provenance)] = allocation.provenance.ptrs.as_slice() else { return None };
++    if !allocation.bytes.iter().all(|byte| *byte == Some(0)) {
++        return None;
++    }
++    match GlobalAlloc::from(provenance.0) {
++        GlobalAlloc::Function(instance) => Some(instance),
++        _ => None,
++    }
++}
++
++/// The function a function item reifies to, if reachability and codegen agree on it.
++fn reified_target(item_ty: Ty) -> Option<Instance> {
++    let TyKind::RigidTy(RigidTy::FnDef(def, args)) = item_ty.kind() else { return None };
++    let target = Instance::resolve(def, &args).ok()?;
++    (Instance::resolve_for_fn_ptr(def, &args).ok()? == target).then_some(target)
++}
++
++/// Whether `target` takes `arg_count` arguments through a pointer of type `fn_ptr_ty` as an
++/// ordinary Rust function: one parameter per argument, of the same type, and the same return
++/// type. A closure or a shim may untuple its arguments (`spread_arg`) or take a receiver first.
++fn receives_plain_arguments(
++    tcx: TyCtxt,
++    target: Instance,
++    fn_ptr_ty: Ty,
++    arg_count: usize,
++) -> bool {
++    let internal = rustc_internal::internal(tcx, target);
++    let InternalInstanceKind::Item(def_id) = internal.def else { return false };
++    if target.is_foreign_item()
++        || tcx.is_closure_like(def_id)
++        || !(target.has_body() || is_adt_constructor(tcx, def_id))
++    {
++        return false;
++    }
++    // The MIR that `instance_body` converts, without converting it.
++    let mir = tcx.instance_mir(internal.def);
++    if mir.spread_arg.is_some() || mir.arg_count != arg_count {
++        return false;
++    }
++    let env = TypingEnv::fully_monomorphized();
++    let fn_ptr_sig = rustc_internal::internal(tcx, fn_ptr_ty).fn_sig(tcx);
++    let fn_ptr_sig =
++        rustc_internal::stable(tcx.normalize_erasing_late_bound_regions(env, fn_ptr_sig));
++    let target_sig = internal.ty(tcx, env).fn_sig(tcx);
++    let target_sig =
++        rustc_internal::stable(tcx.normalize_erasing_late_bound_regions(env, target_sig));
++    fn_ptr_sig.abi == Abi::Rust
++        && target_sig.abi == Abi::Rust
++        && !fn_ptr_sig.c_variadic
++        && !target_sig.c_variadic
++        && fn_ptr_sig.inputs_and_output == target_sig.inputs_and_output
++}
+diff --git a/kani-compiler/src/kani_middle/points_to/mod.rs b/kani-compiler/src/kani_middle/points_to/mod.rs
+index db9070b92e868cf67308b04e691ada034060a2a5..08709f8b71bb235b4e3f913a30fade0b3468e13c 100644
+--- a/kani-compiler/src/kani_middle/points_to/mod.rs
++++ b/kani-compiler/src/kani_middle/points_to/mod.rs
+@@ -4,8 +4,11 @@
+ //! This module contains points-to analysis primitives, such as the graph and types representing its
+ //! nodes, and the analysis itself.
+ 
++mod fn_ptr_target;
+ mod points_to_analysis;
+ mod points_to_graph;
+ 
+-pub use points_to_analysis::{resolve_call, run_points_to_analysis};
++pub(crate) use fn_ptr_target::{FnPtrTargets, fn_ptr_call_targets, fn_ptr_target};
++pub use points_to_analysis::run_points_to_analysis;
++pub(crate) use points_to_analysis::{resolve_callee, unsupported_call_reason};
+ pub use points_to_graph::{MemLoc, PointsToGraph};
+diff --git a/kani-compiler/src/kani_middle/points_to/points_to_analysis.rs b/kani-compiler/src/kani_middle/points_to/points_to_analysis.rs
+index d5530c5214dd5a2d3927c0c8b54d32d640db70a2..c402ac81d4f56930bb9ddb42644deaac35225178 100644
+--- a/kani-compiler/src/kani_middle/points_to/points_to_analysis.rs
++++ b/kani-compiler/src/kani_middle/points_to/points_to_analysis.rs
+@@ -27,12 +27,11 @@
+ use crate::{
+     intrinsics::Intrinsic,
+     kani_middle::{
+-        points_to::{MemLoc, PointsToGraph},
++        points_to::{FnPtrTargets, MemLoc, PointsToGraph, fn_ptr_call_targets, fn_ptr_target},
+         reachability::CallGraph,
+-        transform::{RustcInternalMir, instance_body},
++        transform::{RustcInternalMir, instance_body, is_adt_constructor},
+     },
+ };
+-use rustc_hir::def::DefKind;
+ use rustc_middle::{
+     mir::{
+         BasicBlock, BinOp, Body, CallReturnPlaces, Location, NonDivergingIntrinsic, Operand, Place,
+@@ -52,8 +51,21 @@
+ use std::collections::{HashMap, HashSet};
+ use std::rc::Rc;
+ 
+-/// Constructor bodies loaded during one points-to analysis run, converted to internal MIR.
+-type CtorBodies<'tcx> = RefCell<HashMap<StableInstance, Rc<Body<'tcx>>>>;
++/// A callee's body converted to internal MIR, with the proven targets of its calls through
++/// function pointers.
++type CalleeBody<'tcx> = (Rc<Body<'tcx>>, Rc<FnPtrTargets>);
++
++/// Constructor bodies loaded during one points-to analysis run.
++type CtorBodies<'tcx> = RefCell<HashMap<StableInstance, CalleeBody<'tcx>>>;
++
++/// The state that the analysis of every function in one points-to analysis run shares.
++#[derive(Clone, Copy)]
++struct RunContext<'a, 'tcx> {
++    tcx: TyCtxt<'tcx>,
++    call_graph: &'a CallGraph,
++    active_calls: &'a RefCell<HashSet<Instance<'tcx>>>,
++    ctor_bodies: &'a CtorBodies<'tcx>,
++}
+ 
+ /// Main points-to analysis object.
+ struct PointsToAnalysis<'a, 'tcx> {
+@@ -65,6 +77,9 @@ struct PointsToAnalysis<'a, 'tcx> {
+     ctor_bodies: &'a CtorBodies<'tcx>,
+     instance: Instance<'tcx>,
+     body: &'a Body<'tcx>,
++    /// The targets of calls through function pointers in `body` that the instrumentation may
++    /// follow (see `fn_ptr_call_targets`).
++    fn_ptr_targets: &'a FnPtrTargets,
+     tcx: TyCtxt<'tcx>,
+     /// This will be used in the future to resolve function pointer and vtable calls. Currently, we
+     /// can resolve call graph edges just by looking at the terminators and erroring if we can't
+@@ -87,34 +102,41 @@ pub fn run_points_to_analysis<'tcx>(
+     // conversion.
+     let internal_instance = rustc_internal::internal(tcx, instance);
+     let internal_body = body.internal_mir(tcx);
++    let fn_ptr_targets =
++        fn_ptr_call_targets(tcx, &body.blocks, body.locals(), body.arg_locals().len());
+     let active_calls = RefCell::new(HashSet::new());
+     let ctor_bodies = RefCell::new(HashMap::new());
+     PointsToAnalysis::run(
+         &internal_body,
+-        tcx,
++        &fn_ptr_targets,
+         internal_instance,
+-        call_graph,
+         PointsToGraph::empty(),
+-        &active_calls,
+-        &ctor_bodies,
++        RunContext { tcx, call_graph, active_calls: &active_calls, ctor_bodies: &ctor_bodies },
+     )
+ }
+ 
+ impl<'a, 'tcx> PointsToAnalysis<'a, 'tcx> {
+     /// Perform the analysis on a body, outputting the graph containing aliasing information of the
+     /// body itself and any body reachable from it.
+-    pub fn run(
++    fn run(
+         body: &'a Body<'tcx>,
+-        tcx: TyCtxt<'tcx>,
++        fn_ptr_targets: &'a FnPtrTargets,
+         instance: Instance<'tcx>,
+-        call_graph: &'a CallGraph,
+         initial_graph: PointsToGraph<'tcx>,
+-        active_calls: &'a RefCell<HashSet<Instance<'tcx>>>,
+-        ctor_bodies: &'a CtorBodies<'tcx>,
++        context: RunContext<'a, 'tcx>,
+     ) -> PointsToGraph<'tcx> {
++        let RunContext { tcx, call_graph, active_calls, ctor_bodies } = context;
+         active_calls.borrow_mut().insert(instance);
+-        let analysis =
+-            Self { active_calls, ctor_bodies, body, tcx, instance, call_graph, initial_graph };
++        let analysis = Self {
++            active_calls,
++            ctor_bodies,
++            body,
++            fn_ptr_targets,
++            tcx,
++            instance,
++            call_graph,
++            initial_graph,
++        };
+         // This creates a fixpoint solver using the initial graph, the body, and extra information
+         // and solves the dataflow problem, producing the cursor, which contains dataflow state for
+         // each instruction in the body.
+@@ -213,15 +235,16 @@ fn apply_primary_terminator_effect(
+         location: Location,
+     ) {
+         if let TerminatorKind::Call { func, args, destination, .. } = &terminator.kind {
++            let func_ty = rustc_internal::stable(func.ty(self.body, self.tcx));
+             // Instrumentation stops execution at unsupported calls before their effects occur.
+-            let Ok(instance) = resolve_callee(rustc_internal::stable(func.ty(self.body, self.tcx)))
+-            else {
++            // A call through a function pointer with a proven target calls that target.
++            let Ok(callee) = resolve_callee(self.tcx, func_ty).or_else(|reason| {
++                let span = rustc_internal::stable(terminator.source_info.span);
++                fn_ptr_target(self.fn_ptr_targets, func_ty, span).ok_or(reason)
++            }) else {
+                 return;
+             };
+-            let Ok(body) = self.callee_internal_body(instance) else {
+-                return;
+-            };
+-            let instance = rustc_internal::internal(self.tcx, instance);
++            let instance = rustc_internal::internal(self.tcx, callee);
+             match instance.def {
+                 // Intrinsics could introduce aliasing edges we care about, so need to handle them.
+                 InstanceKind::Intrinsic(_) => {
+@@ -350,6 +373,16 @@ fn apply_primary_terminator_effect(
+                         }
+                     } else {
+                         // Otherwise, handle this as a regular function call.
++                        let Some((body, fn_ptr_targets)) =
++                            self.callee_internal_body(callee, instance)
++                        else {
++                            // If MIR availability and loading ever disagree, stop before
++                            // analyzing the caller without the callee's memory effects.
++                            self.tcx.dcx().span_fatal(
++                                terminator.source_info.span,
++                                bodyless_call_reason(callee),
++                            );
++                        };
+                         if self.active_calls.borrow().contains(&instance) {
+                             self.tcx.dcx().span_err(
+                                 terminator.source_info.span,
+@@ -357,8 +390,14 @@ fn apply_primary_terminator_effect(
+                             );
+                             self.tcx.dcx().abort_if_errors();
+                         }
+-                        let Some(body) = body else { return };
+-                        self.apply_regular_call_effect(state, instance, &body, args, destination);
++                        self.apply_regular_call_effect(
++                            state,
++                            instance,
++                            &body,
++                            &fn_ptr_targets,
++                            args,
++                            destination,
++                        );
+                     }
+                 }
+             }
+@@ -375,48 +414,37 @@ fn apply_call_return_effect(
+     }
+ }
+ 
+-/// Resolve a supported direct callee and return its MIR body.
+-/// Intrinsics and foreign items return no body.
+-pub fn resolve_call(
+-    tcx: TyCtxt,
+-    func_ty: StableTy,
+-) -> Result<(StableInstance, Option<StableBody>), String> {
+-    let instance = resolve_callee(func_ty)?;
+-    Ok((instance, callee_body(tcx, instance)?))
+-}
+-
+-/// Resolve a direct callee without loading its body.
+-fn resolve_callee(func_ty: StableTy) -> Result<StableInstance, String> {
++/// Resolve a supported direct callee without loading its body.
++pub(crate) fn resolve_callee(tcx: TyCtxt, func_ty: StableTy) -> Result<StableInstance, String> {
+     let StableTyKind::RigidTy(StableRigidTy::FnDef(def, args)) = func_ty.kind() else {
+         return Err(unsupported_call_reason("calls through function pointers"));
+     };
+-    StableInstance::resolve(def, &args).map_err(|err| {
++    let instance = StableInstance::resolve(def, &args).map_err(|err| {
+         format!("Kani could not resolve function item `{func_ty:?}` for memory initialization checks: {err:?}.")
+-    })
+-}
+-
+-/// The MIR body of a resolved callee, `None` for intrinsics and foreign items, or why Kani does not
+-/// support calls to it.
+-fn callee_body(tcx: TyCtxt, instance: StableInstance) -> Result<Option<StableBody>, String> {
++    })?;
+     let reason = match instance.kind {
+-        StableInstanceKind::Intrinsic => return Ok(None),
+-        StableInstanceKind::Item if instance.is_foreign_item() => return Ok(None),
+-        StableInstanceKind::Item | StableInstanceKind::Shim => {
+-            // Check MIR availability for the instance, including compiler-generated shims and
+-            // constructors from other crates, and report explicit tail calls before converting
+-            // user code to stable MIR.
+-            if let Some(body) = instance_body(tcx, instance) {
+-                return Ok(Some(body));
+-            }
+-            format!("calls to bodyless {:?} instances", instance.kind)
++        // rustc generates MIR for shims even when their definitions have no item body.
++        StableInstanceKind::Intrinsic | StableInstanceKind::Shim => return Ok(instance),
++        StableInstanceKind::Item
++            if instance.is_foreign_item()
++                || instance.has_body()
++                || is_adt_constructor(tcx, rustc_internal::internal(tcx, instance).def_id()) =>
++        {
++            // instance_body also builds MIR for constructors whose item MIR is missing.
++            return Ok(instance);
+         }
++        StableInstanceKind::Item => return Err(bodyless_call_reason(instance)),
+         StableInstanceKind::Virtual { .. } => "trait object method calls".to_string(),
+         StableInstanceKind::LlvmIntrinsic => "calls to LlvmIntrinsic instances".to_string(),
+     };
+     Err(unsupported_call_reason(&reason))
+ }
+ 
+-fn unsupported_call_reason(kind: &str) -> String {
++fn bodyless_call_reason(instance: StableInstance) -> String {
++    unsupported_call_reason(&format!("calls to bodyless {:?} instances", instance.kind))
++}
++
++pub(crate) fn unsupported_call_reason(kind: &str) -> String {
+     format!(
+         "Kani does not support memory initialization checks across {kind}. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
+     )
+@@ -483,22 +511,24 @@ fn successors_for_deref(
+         }
+     }
+ 
+-    /// [callee_body], converted to internal MIR. A constructor's body is loaded at most once per
++    /// Load a regular callee's internal MIR. A constructor's body is loaded at most once per
+     /// analysis run.
+-    fn callee_internal_body(&self, instance: StableInstance) -> Result<Option<Rc<Body<'tcx>>>, ()> {
+-        if let Some(body) = self.ctor_bodies.borrow().get(&instance) {
+-            return Ok(Some(body.clone()));
++    fn callee_internal_body(
++        &self,
++        callee: StableInstance,
++        instance: Instance<'tcx>,
++    ) -> Option<CalleeBody<'tcx>> {
++        if let Some(body) = self.ctor_bodies.borrow().get(&callee) {
++            return Some(body.clone());
+         }
+-        let body = callee_body(self.tcx, instance)
+-            .map_err(|_| ())?
+-            .map(|body| Rc::new(body.internal_mir(self.tcx)));
+-        if let Some(body) = &body {
+-            let def_id = rustc_internal::internal(self.tcx, instance).def_id();
+-            if matches!(self.tcx.def_kind(def_id), DefKind::Ctor(..)) {
+-                self.ctor_bodies.borrow_mut().insert(instance, body.clone());
+-            }
++        let body = instance_body(self.tcx, callee)?;
++        let fn_ptr_targets =
++            fn_ptr_call_targets(self.tcx, &body.blocks, body.locals(), body.arg_locals().len());
++        let body = (Rc::new(body.internal_mir(self.tcx)), Rc::new(fn_ptr_targets));
++        if is_adt_constructor(self.tcx, instance.def_id()) {
++            self.ctor_bodies.borrow_mut().insert(callee, body.clone());
+         }
+-        Ok(body)
++        Some(body)
+     }
+ 
+     /// Update the analysis state according to the regular function call.
+@@ -507,6 +537,7 @@ fn apply_regular_call_effect(
+         state: &mut PointsToGraph<'tcx>,
+         instance: Instance<'tcx>,
+         new_body: &Body<'tcx>,
++        fn_ptr_targets: &FnPtrTargets,
+         args: &[Spanned<Operand<'tcx>>],
+         destination: &Place<'tcx>,
+     ) {
+@@ -569,12 +600,15 @@ fn apply_regular_call_effect(
+         // Run the analysis.
+         let new_result = PointsToAnalysis::run(
+             new_body,
+-            self.tcx,
++            fn_ptr_targets,
+             instance,
+-            self.call_graph,
+             initial_graph,
+-            self.active_calls,
+-            self.ctor_bodies,
++            RunContext {
++                tcx: self.tcx,
++                call_graph: self.call_graph,
++                active_calls: self.active_calls,
++                ctor_bodies: self.ctor_bodies,
++            },
+         );
+         // Merge the results into the current state.
+         state.join(&new_result);
+diff --git a/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/mod.rs b/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/mod.rs
+index 7d975ba477d6cb8030d384790ccdbe490c1f680f..efe688a91507cd4d66774b6433df24034269b189 100644
+--- a/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/mod.rs
++++ b/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/mod.rs
+@@ -20,7 +20,7 @@
+     mir::{Body, Mutability, Place, mono::Instance},
+     ty::{FnDef, GenericArgs, Ty},
+ };
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ use std::fmt::Debug;
+ use tracing::trace;
+ use uninit_visitor::CheckUninitVisitor;
+@@ -34,6 +34,8 @@ pub struct UninitPass {
+     pub safety_check_type: CheckType,
+     pub unsupported_check_type: CheckType,
+     pub mem_init_fn_cache: HashMap<KaniFunction, FnDef>,
++    /// Functions whose body a stub replaces.
++    pub stubbed: HashSet<FnDef>,
+ }
+ 
+ impl TransformPass for UninitPass {
+@@ -71,7 +73,7 @@ fn transform(&mut self, tcx: TyCtxt, body: Body, instance: Instance) -> (bool, B
+             self.safety_check_type.clone(),
+             self.unsupported_check_type.clone(),
+             &mut self.mem_init_fn_cache,
+-            CheckUninitVisitor::new(tcx, instance),
++            CheckUninitVisitor::new(tcx, instance, &self.stubbed),
+         );
+ 
+         (changed || instrumentation_added, body)
+diff --git a/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs b/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs
+index 153261c5a829d7f64da0b553e558ea5749408491..2f3eb87dc626c4c71d019a472fc11d95f959bb0f 100644
+--- a/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs
++++ b/kani-compiler/src/kani_middle/transform/check_uninit/ptr_uninit/uninit_visitor.rs
+@@ -16,7 +16,15 @@
+             },
+         },
+     },
+-    kani_middle::{nonnull_pointee, points_to::resolve_call},
++    kani_middle::{
++        attributes::{KaniAttributes, fn_marker},
++        nonnull_pointee,
++        points_to::{
++            FnPtrTargets, fn_ptr_call_targets, fn_ptr_target, resolve_callee,
++            unsupported_call_reason,
++        },
++        transform::instance_body,
++    },
+ };
+ use rustc_middle::ty::TyCtxt;
+ use rustc_public::{CrateDefType, rustc_internal};
+@@ -29,26 +37,31 @@
+         mono::{Instance, InstanceKind},
+         visit::{Location, PlaceContext},
+     },
+-    ty::{AdtKind, ConstantKind, RigidTy, Ty, TyConstKind, TyKind},
++    ty::{AdtKind, ConstantKind, FnDef, RigidTy, Ty, TyConstKind, TyKind},
+ };
+ use std::collections::HashSet;
+ 
+-pub struct CheckUninitVisitor<'tcx> {
++pub struct CheckUninitVisitor<'a, 'tcx> {
+     tcx: TyCtxt<'tcx>,
+     instance: Instance,
+     locals: Vec<LocalDecl>,
+     /// Locals that only ever hold a pointer read out of a `Box` (see `box_pointer_locals`).
+     box_pointers: HashSet<Local>,
++    /// Functions whose body a stub replaces.
++    stubbed: &'a HashSet<FnDef>,
++    /// The targets of calls through function pointers that are instrumented as calls to them.
++    fn_ptr_targets: FnPtrTargets,
+     /// All target instructions in the body.
+     targets: Vec<InitRelevantInstruction>,
+     /// Current analysis target, eventually needs to be added to a list of all targets.
+     current_target: InitRelevantInstruction,
+ }
+ 
+-impl TargetFinder for CheckUninitVisitor<'_> {
++impl TargetFinder for CheckUninitVisitor<'_, '_> {
+     fn find_all(mut self, body: &MutableBody) -> Vec<InitRelevantInstruction> {
+         self.locals = body.locals().to_vec();
+         self.box_pointers = box_pointer_locals(body, &self.locals);
++        self.fn_ptr_targets = self.proven_fn_ptr_targets(body);
+         for (bb_idx, bb) in body.blocks().iter().enumerate() {
+             // Set the first target to start iterating from.
+             self.current_target = if !bb.statements.is_empty() {
+@@ -100,13 +113,15 @@ fn find_all(mut self, body: &MutableBody) -> Vec<InitRelevantInstruction> {
+     }
+ }
+ 
+-impl<'tcx> CheckUninitVisitor<'tcx> {
+-    pub fn new(tcx: TyCtxt<'tcx>, instance: Instance) -> Self {
++impl<'a, 'tcx> CheckUninitVisitor<'a, 'tcx> {
++    pub fn new(tcx: TyCtxt<'tcx>, instance: Instance, stubbed: &'a HashSet<FnDef>) -> Self {
+         Self {
+             tcx,
+             instance,
+             locals: vec![],
+             box_pointers: HashSet::new(),
++            stubbed,
++            fn_ptr_targets: FnPtrTargets::new(),
+             targets: vec![],
+             current_target: InitRelevantInstruction {
+                 source: SourceInstruction::Statement { idx: 0, bb: 0 },
+@@ -120,6 +135,56 @@ fn push_target(&mut self, source_op: MemoryInitOp) {
+         self.current_target.push_operation(source_op);
+     }
+ 
++    /// The proven targets of the calls through function pointers in `body` (see
++    /// `fn_ptr_call_targets`) that the points-to analysis follows too: the target is the same in
++    /// the body before Kani's transformations, which that analysis reads, and Kani does not
++    /// replace the target's body, which that analysis reads before any transformation as well.
++    fn proven_fn_ptr_targets(&self, body: &MutableBody) -> FnPtrTargets {
++        let targets = fn_ptr_call_targets(self.tcx, body.blocks(), body.locals(), body.arg_count());
++        if targets.values().all(Option::is_none) || self.has_loop_contract(body) {
++            return FnPtrTargets::new();
++        }
++        let Some(original) = instance_body(self.tcx, self.instance) else {
++            return FnPtrTargets::new();
++        };
++        let original = fn_ptr_call_targets(
++            self.tcx,
++            &original.blocks,
++            original.locals(),
++            original.arg_locals().len(),
++        );
++        targets
++            .into_iter()
++            .map(|(span, target)| {
++                let target = target.filter(|target| {
++                    original.get(&span) == Some(&Some(*target)) && !self.has_replaced_body(*target)
++                });
++                (span, target)
++            })
++            .collect()
++    }
++
++    /// Whether `body` has a loop contract, which havocs the locals that its loop writes.
++    fn has_loop_contract(&self, body: &MutableBody) -> bool {
++        body.blocks().iter().any(|block| {
++            let TerminatorKind::Call { func, .. } = &block.terminator.kind else { return false };
++            let TyKind::RigidTy(RigidTy::FnDef(def, _)) = func.ty(&self.locals).unwrap().kind()
++            else {
++                return false;
++            };
++            fn_marker(def).as_deref() == Some("kani_register_loop_contract")
++        })
++    }
++
++    /// Whether a stub, a contract or a Kani model may replace the body of `instance`.
++    fn has_replaced_body(&self, instance: Instance) -> bool {
++        let attributes = KaniAttributes::for_instance(self.tcx, instance);
++        attributes.fn_marker().is_some()
++            || attributes.has_contract()
++            || matches!(instance.ty().kind(), TyKind::RigidTy(RigidTy::FnDef(def, _))
++                if self.stubbed.contains(&def))
++    }
++
+     /// Whether `place` is a pointer read out of a `Box`: a field of a `Box`, or a local that only
+     /// ever holds one (MIR dereferences `*b` as `*(b.0 as *const T)`, possibly via a temporary).
+     fn is_inside_box(&self, place: &Place) -> bool {
+@@ -144,7 +209,7 @@ fn store_union_arguments(&mut self, callee: &Instance, args: &[Operand]) {
+                 return None;
+             };
+             // The callee's parameters after the ordinary arguments are the tuple's fields.
+-            let body = callee.body()?;
++            let body = crate::kani_middle::checked_body(self.tcx, *callee)?;
+             let params: Vec<Ty> = body.arg_locals().iter().map(|local| local.ty).collect();
+             let rest = params.get(args.len() - 1..)?;
+             (body.spread_arg().is_none() && rest == fields.as_slice())
+@@ -255,7 +320,7 @@ fn set_from_constant(&mut self, lvalue: &Place, operand: &Operand) {
+     }
+ }
+ 
+-impl CheckUninitVisitor<'_> {
++impl CheckUninitVisitor<'_, '_> {
+     /// For an aggregate `place = kind(operands)`, copy the state of each operand that is a place
+     /// containing a union to the field of `place` it initializes.
+     fn assign_union_fields(&mut self, place: &Place, kind: &AggregateKind, operands: &[Operand]) {
+@@ -342,6 +407,14 @@ fn has_union_bytes(ty: Ty) -> bool {
+     ty.kind().is_union() || has_nested_union(ty)
+ }
+ 
++/// Whether a by-value argument or result has a known layout with no union bytes.
++fn has_union_free_value_layout(ty: Ty) -> bool {
++    !ty.kind().is_union()
++        && PointeeInfo::from_ty(ty).is_ok_and(|info| {
++            matches!(info.layout(), PointeeLayout::Sized { union_mask, .. } if union_mask.is_empty())
++        })
++}
++
+ /// The state of the bytes of a `dst_ty` value transmuted from a `src_ty` value without unions: a
+ /// byte of a union nested in `dst_ty` is initialized exactly when the corresponding byte of
+ /// `src_ty` is a data byte, and the other bytes are marked as for any write of `dst_ty`. `None` if
+@@ -380,7 +453,7 @@ fn has_nested_union(ty: Ty) -> bool {
+     )
+ }
+ 
+-impl MirVisitor for CheckUninitVisitor<'_> {
++impl MirVisitor for CheckUninitVisitor<'_, '_> {
+     fn visit_statement(&mut self, stmt: &Statement, location: Location) {
+         // Leave it as an exhaustive match to be notified when a new kind is added.
+         match &stmt.kind {
+@@ -608,10 +681,30 @@ fn visit_terminator(&mut self, term: &Terminator, location: Location) {
+         match &term.kind {
+             TerminatorKind::Call { func, args, destination, .. } => 'call: {
+                 self.super_terminator(term, location);
+-                let instance = match try_resolve_instance(self.tcx, &self.locals, func) {
++                let func_ty = func.ty(&self.locals).unwrap();
++                let instance = match resolve_callee(self.tcx, func_ty) {
+                     Ok(instance) => instance,
+                     Err(reason) => {
+-                        self.push_target(MemoryInitOp::Unsupported { reason });
++                        // A call through a function pointer with a proven target calls an
++                        // ordinary function with a body, as a direct call to that target does.
++                        let span = term.source_info.span;
++                        match fn_ptr_target(&self.fn_ptr_targets, func_ty, span) {
++                            Some(target) => {
++                                self.instrument_call_with_body(&target, args, destination)
++                            }
++                            None if func_ty.kind().is_fn_ptr()
++                                && args.iter().all(|arg| {
++                                    has_union_free_value_layout(arg.ty(&self.locals).unwrap())
++                                })
++                                && has_union_free_value_layout(
++                                    destination.ty(&self.locals).unwrap(),
++                                ) =>
++                            {
++                                // Diagnostic census only: points-to still skips the unknown
++                                // callee's effects, so this can miss initialization checks.
++                            }
++                            None => self.push_target(MemoryInitOp::Unsupported { reason }),
++                        }
+                         // Publish entry loads and operand checks through the terminator epilogue.
+                         break 'call;
+                     }
+@@ -1221,15 +1314,6 @@ fn try_remove_topmost_deref(place: &Place) -> Option<Place> {
+     }
+ }
+ 
+-/// Resolve a call operand and discard the checked body.
+-fn try_resolve_instance(
+-    tcx: TyCtxt,
+-    locals: &[LocalDecl],
+-    func: &Operand,
+-) -> Result<Instance, String> {
+-    resolve_call(tcx, func.ty(locals).unwrap()).map(|(instance, _)| instance)
+-}
+-
+ /// Check for unions or unclassified types in a shim's by-value storage.
+ /// Follow aggregate fields and captures; stop at pointers and references.
+ fn shim_type_may_carry_shadow(tcx: TyCtxt<'_>, ty: Ty) -> bool {
+@@ -1268,12 +1352,6 @@ fn inspect<'tcx>(
+     inspect(tcx, rustc_internal::internal(tcx, ty), &mut HashSet::new())
+ }
+ 
+-fn unsupported_call_reason(kind: &str) -> String {
+-    format!(
+-        "Kani does not support memory initialization checks across {kind}. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
+-    )
+-}
+-
+ /// The pointer argument of an allocation shim, as a raw pointer.
+ ///
+ /// These shims take `NonNull<u8>` as of nightly-2026-03-21, where they previously took `*mut u8`.
+diff --git a/kani-compiler/src/kani_middle/transform/mod.rs b/kani-compiler/src/kani_middle/transform/mod.rs
+index a3b5610862342bf1edf120716d4cf64d47c0a88d..9fd04e6ecb249a115131ccf8ce361d859a6201a2 100644
+--- a/kani-compiler/src/kani_middle/transform/mod.rs
++++ b/kani-compiler/src/kani_middle/transform/mod.rs
+@@ -34,12 +34,17 @@
+ use rustc_public::mir::mono::{Instance, MonoItem};
+ use rustc_public::mir::{Body, Local};
+ use rustc_public::rustc_internal;
++use rustc_span::def_id::DefId;
+ use std::collections::HashMap;
+ use std::fmt::Debug;
+ 
+ use crate::kani_middle::transform::rustc_intrinsics::RustcIntrinsicsPass;
+ pub use internal_mir::RustcInternalMir;
+ 
++pub(super) fn is_adt_constructor(tcx: TyCtxt, def_id: DefId) -> bool {
++    matches!(tcx.def_kind(def_id), DefKind::Ctor(..))
++}
++
+ /// Build the `Body` for an instance whose body `rustc_public` does not surface.
+ ///
+ /// This currently only handles ADT constructors: rust-lang/rust stopped encoding
+@@ -51,7 +56,7 @@
+ /// representation. Returns `None` for any other instance.
+ fn build_missing_body(tcx: TyCtxt, instance: Instance) -> Option<Body> {
+     let internal_instance = rustc_internal::internal(tcx, instance);
+-    if !matches!(tcx.def_kind(internal_instance.def_id()), DefKind::Ctor(..)) {
++    if !is_adt_constructor(tcx, internal_instance.def_id()) {
+         return None;
+     }
+     let internal_body = tcx.instance_mir(internal_instance.def).clone();
+@@ -152,6 +157,7 @@ pub fn new(queries: &QueryDb, tcx: TyCtxt, unit: &CodegenUnit) -> Self {
+                 safety_check_type: CheckType::new_safety_check_assert_no_assume(queries),
+                 unsupported_check_type: unsupported_check_type.clone(),
+                 mem_init_fn_cache: queries.kani_functions().clone(),
++                stubbed: unit.stubs.keys().copied().collect(),
+             },
+         );
+         transformer.add_pass(queries, IntrinsicGeneratorPass::new(unsupported_check_type, queries));
+diff --git a/rust-toolchain.toml b/rust-toolchain.toml
+index 864a9691aa2c3f1a51f652bc52c388cdad51edb6..7f0da183eccb81b65dbcf69b81cf4f39c4b78304 100644
+--- a/rust-toolchain.toml
++++ b/rust-toolchain.toml
+@@ -2,5 +2,5 @@
+ # SPDX-License-Identifier: Apache-2.0 OR MIT
+ 
+ [toolchain]
+-channel = "nightly-2026-11-23"
++channel = "nightly-2026-11-21"
+ components = ["llvm-tools", "rustc-dev", "rust-src", "rustfmt"]
+diff --git a/tests/expected/uninit/delayed-ub-unsupported-call/expected b/tests/expected/uninit/delayed-ub-unsupported-call/expected
+index 50ed98d19581c12641eda49d01980073465e282f..e89ae69f82ba1491f7e295c489e14ad449c2a52e 100644
+--- a/tests/expected/uninit/delayed-ub-unsupported-call/expected
++++ b/tests/expected/uninit/delayed-ub-unsupported-call/expected
+@@ -1,7 +1,6 @@
+ Checking harness check_fn_ptr_call...
+-Failed Checks: Kani does not support memory initialization checks across calls through function pointers.
+-VERIFICATION:- FAILED
+ Checking harness check_dyn_call...
+ Failed Checks: Kani does not support memory initialization checks across trait object method calls.
+ VERIFICATION:- FAILED
+-Complete - 0 successfully verified harnesses, 2 failures, 2 total.
++Verification failed for - check_dyn_call
++Complete - 1 successfully verified harnesses, 1 failures, 2 total.
+diff --git a/tests/expected/uninit/delayed-ub-unsupported-call/main.rs b/tests/expected/uninit/delayed-ub-unsupported-call/main.rs
+index 673caf570ba25ce56f5ba84b6a5ca732940caf7b..b97ee7bab4dedf191f9ca7b328f81f08481bf75f 100644
+--- a/tests/expected/uninit/delayed-ub-unsupported-call/main.rs
++++ b/tests/expected/uninit/delayed-ub-unsupported-call/main.rs
+@@ -2,8 +2,9 @@
+ // SPDX-License-Identifier: Apache-2.0 OR MIT
+ // kani-flags: -Z uninit-checks
+ 
+-//! The points-to analysis behind the delayed UB checks cannot follow calls through function
+-//! pointers or vtables. It used to crash on them; now they are reported as unsupported.
++//! The points-to analysis behind the delayed UB checks cannot follow calls through vtables. It
++//! used to crash on them; now they are reported as unsupported. A call through a local function
++//! pointer that reifies a single function is followed into that function.
+ //!
+ //! The analysis only runs when a body casts a pointer to one whose pointee has a different
+ //! layout, so each harness makes such a cast: `(u8, u16)` has a padding byte where `u32` has data.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/callee-effects.expected b/tests/expected/uninit/fn-ptr-single-target/callee-effects.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..da5088d3bcc5ce23874d9f37857f967fe64573db
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/callee-effects.expected
+@@ -0,0 +1,11 @@
++read_own.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++returned_alias_late_read.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++Verification failed for - callee_reads_own
++Verification failed for - returned_alias_late_read
++Complete - 0 successfully verified harnesses, 2 failures, 2 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/callee-effects.rs b/tests/expected/uninit/fn-ptr-single-target/callee-effects.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4db5484fc380e0d0fd0011f7f3e5dca42a8d519e
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/callee-effects.rs
+@@ -0,0 +1,38 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! The points-to analysis follows a call through a function pointer into its target: a target
++//! that reads its own value after a direct helper wrote padding into it, and a target that
++//! returns an alias to the written value, which the caller reads.
++
++/// Write a value with padding bytes over the `u128` behind `ptr`.
++#[inline(never)]
++fn write_padded(ptr: *mut u128) {
++    unsafe { *(ptr as *mut (u8, u32, u64)) = (4, 4, 4) };
++}
++
++fn read_own() -> u128 {
++    let mut value: u128 = 0;
++    write_padded(&raw mut value);
++    value // UB: This reads a padding byte.
++}
++
++fn write_and_return(value: &mut u128) -> &mut u128 {
++    write_padded(value as *mut u128);
++    value
++}
++
++#[kani::proof]
++fn callee_reads_own() {
++    let read: fn() -> u128 = read_own;
++    let _read = read();
++}
++
++#[kani::proof]
++fn returned_alias_late_read() {
++    let mut value: u128 = 0;
++    let write: fn(&mut u128) -> &mut u128 = write_and_return;
++    let alias = write(&mut value);
++    let _read: u128 = *alias; // UB: This reads a padding byte.
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/closure-shim.expected b/tests/expected/uninit/fn-ptr-single-target/closure-shim.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc55213977e9e5c38d46c7102a2a8d5d33fbefae
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/closure-shim.expected
+@@ -0,0 +1,11 @@
++closure_const.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++closure_local.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++Verification failed for - closure_const
++Verification failed for - closure_local
++Complete - 1 successfully verified harnesses, 2 failures, 3 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/closure-shim.rs b/tests/expected/uninit/fn-ptr-single-target/closure-shim.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a5508d001d13364e3fd166d576d0bbcddad27f7
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/closure-shim.rs
+@@ -0,0 +1,31 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! A function pointer from a non-capturing closure points to a shim that receives the closure and
++//! a tuple of the arguments (`ClosureOnceShim`), not one parameter per argument. A call through it
++//! stays unsupported even when its target is known, unlike the same call to an ordinary function.
++
++fn add(a: u8, b: u8) -> u8 {
++    a.wrapping_add(b)
++}
++
++const ADD_CLOSURE: fn(u8, u8) -> u8 = |a, b| a.wrapping_add(b);
++
++const ADD_ITEM: fn(u8, u8) -> u8 = add;
++
++#[kani::proof]
++fn closure_const() {
++    assert!(ADD_CLOSURE(1, 2) == 3);
++}
++
++#[kani::proof]
++fn closure_local() {
++    let add_closure: fn(u8, u8) -> u8 = |a, b| a.wrapping_add(b);
++    assert!(add_closure(1, 2) == 3);
++}
++
++#[kani::proof]
++fn item_const() {
++    assert!(ADD_ITEM(1, 2) == 3);
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/const-target.expected b/tests/expected/uninit/fn-ptr-single-target/const-target.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e3834ce43165ab6e39185d1533984edb60330ea
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/const-target.expected
+@@ -0,0 +1,11 @@
++const_late_read.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++assoc_const_late_read.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++Verification failed for - const_late_read
++Verification failed for - assoc_const_late_read
++Complete - 0 successfully verified harnesses, 2 failures, 2 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/const-target.rs b/tests/expected/uninit/fn-ptr-single-target/const-target.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..afe95960713083ea285c220f53f312c88b9c57a7
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/const-target.rs
+@@ -0,0 +1,44 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! A call through a constant function pointer, including an associated constant of a generic
++//! parameter, has the effect of a call to the function that the constant points to.
++
++/// Write a value with padding bytes over the `u128` behind `ptr`.
++#[inline(never)]
++fn write_padded(ptr: *mut u128) {
++    unsafe { *(ptr as *mut (u8, u32, u64)) = (4, 4, 4) };
++}
++
++const WRITE: fn(*mut u128) = write_padded;
++
++trait Writer {
++    const WRITE: fn(*mut u128);
++}
++
++struct Padded;
++
++impl Writer for Padded {
++    const WRITE: fn(*mut u128) = write_padded;
++}
++
++/// Calls the writer's function pointer, which is a constant once `W` is known.
++#[inline(never)]
++fn write_with<W: Writer>(ptr: *mut u128) {
++    (W::WRITE)(ptr)
++}
++
++#[kani::proof]
++fn const_late_read() {
++    let mut value: u128 = 0;
++    WRITE(&raw mut value);
++    let _read: u128 = value; // UB: This reads a padding byte.
++}
++
++#[kani::proof]
++fn assoc_const_late_read() {
++    let mut value: u128 = 0;
++    write_with::<Padded>(&raw mut value);
++    let _read: u128 = value; // UB: This reads a padding byte.
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/local-reify.expected b/tests/expected/uninit/fn-ptr-single-target/local-reify.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..13bd29320b710f2f75171a5db568522bc4292f6a
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/local-reify.expected
+@@ -0,0 +1,11 @@
++local_reify_late_read.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++direct_call_late_read.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++Verification failed for - local_reify_late_read
++Verification failed for - direct_call_late_read
++Complete - 0 successfully verified harnesses, 2 failures, 2 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/local-reify.rs b/tests/expected/uninit/fn-ptr-single-target/local-reify.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef7fad587e11e761064c75a0896eb7a411df4554
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/local-reify.rs
+@@ -0,0 +1,28 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! A call through a local function pointer whose only value reifies one function has the effect
++//! of a call to that function: the padding it writes through a cast pointer is caught when the
++//! caller reads its value, as after a direct call.
++
++/// Write a value with padding bytes over the `u128` behind `ptr`.
++#[inline(never)]
++fn write_padded(ptr: *mut u128) {
++    unsafe { *(ptr as *mut (u8, u32, u64)) = (4, 4, 4) };
++}
++
++#[kani::proof]
++fn local_reify_late_read() {
++    let mut value: u128 = 0;
++    let write: fn(*mut u128) = write_padded;
++    write(&raw mut value);
++    let _read: u128 = value; // UB: This reads a padding byte.
++}
++
++#[kani::proof]
++fn direct_call_late_read() {
++    let mut value: u128 = 0;
++    write_padded(&raw mut value);
++    let _read: u128 = value; // UB: This reads a padding byte.
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/recursive.expected b/tests/expected/uninit/fn-ptr-single-target/recursive.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..2fb058afbfcaaf20d824befc395abca2fb99eaa6
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/recursive.expected
+@@ -0,0 +1,2 @@
++error: Kani does not support memory initialization checks across recursive calls.
++next(depth - 1);
+diff --git a/tests/expected/uninit/fn-ptr-single-target/recursive.rs b/tests/expected/uninit/fn-ptr-single-target/recursive.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..88dc837f798250d1f650920a87666ba25500da6b
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/recursive.rs
+@@ -0,0 +1,25 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// compile-flags: --edition 2021
++// kani-flags: -Z uninit-checks
++
++//! A function that calls itself through a function pointer with a proven target is a recursive
++//! call for the delayed UB analysis, which reports it as for a direct recursive call.
++
++fn countdown(depth: u8) {
++    if depth != 0 {
++        let next: fn(u8) = countdown;
++        next(depth - 1);
++    }
++}
++
++#[kani::proof]
++fn recursive_through_fn_ptr() {
++    unsafe {
++        let mut value: u128 = 0;
++        countdown(1);
++        let tuple = (&mut value as *mut u128).cast::<(u8, u32, u64)>();
++        *tuple = (1, 2, 3);
++        let _read = value;
++    }
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/refused-loop-contract.expected b/tests/expected/uninit/fn-ptr-single-target/refused-loop-contract.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0d2d5309fa12640b279f6e1372bd78eba67cd5f
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/refused-loop-contract.expected
+@@ -0,0 +1,5 @@
++loop_contract_body.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++VERIFICATION:- FAILED
+diff --git a/tests/expected/uninit/fn-ptr-single-target/refused-loop-contract.rs b/tests/expected/uninit/fn-ptr-single-target/refused-loop-contract.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..469349e672a039e019ded59718b61abeea18addf
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/refused-loop-contract.rs
+@@ -0,0 +1,25 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks -Z loop-contracts
++
++//! A loop contract havocs the locals that its loop writes, after the memory initialization
++//! instrumentation, so a call through a function pointer in a body with a loop contract stays
++//! unsupported.
++
++#![feature(stmt_expr_attributes)]
++#![feature(proc_macro_hygiene)]
++
++fn increment(value: u8) -> u8 {
++    value + 1
++}
++
++#[kani::proof]
++fn loop_contract_body() {
++    let step: fn(u8) -> u8 = increment;
++    let mut counter: u8 = 0;
++    #[kani::loop_invariant(counter <= 3)]
++    while counter < 3 {
++        counter = step(counter);
++    }
++    assert!(counter == 3);
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/refused-replaced.expected b/tests/expected/uninit/fn-ptr-single-target/refused-replaced.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..44324406b4c4502478a93e6eae6b55f32363e509
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/refused-replaced.expected
+@@ -0,0 +1,11 @@
++stubbed_target.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++target_with_contract.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++Verification failed for - stubbed_target
++Verification failed for - target_with_contract
++Complete - 0 successfully verified harnesses, 2 failures, 2 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/refused-replaced.rs b/tests/expected/uninit/fn-ptr-single-target/refused-replaced.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d81328fd97d7b64218e9485deb525a4b02f2f3d
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/refused-replaced.rs
+@@ -0,0 +1,43 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks -Z stubbing -Z function-contracts
++
++//! A call through a function pointer to a function whose body a stub or a contract replaces stays
++//! unsupported: the points-to analysis reads the body before that replacement.
++
++fn identity(value: u8) -> u8 {
++    value
++}
++
++fn double(value: u8) -> u8 {
++    value.wrapping_mul(2)
++}
++
++#[kani::requires(value < 100)]
++fn checked_double(value: u8) -> u8 {
++    value * 2
++}
++
++// The copy intrinsic initializes the destination and creates an analysis target.
++#[inline(never)]
++fn seed() {
++    let source = 7u8;
++    let mut destination = 0u8;
++    unsafe { std::ptr::copy_nonoverlapping(&source, &mut destination, 1) };
++    assert!(destination == source);
++}
++
++#[kani::proof]
++#[kani::stub(identity, double)]
++fn stubbed_target() {
++    seed();
++    let function: fn(u8) -> u8 = identity;
++    assert!(function(1) == 2);
++}
++
++#[kani::proof]
++fn target_with_contract() {
++    seed();
++    let function: fn(u8) -> u8 = checked_double;
++    assert!(function(1) == 2);
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/refused.expected b/tests/expected/uninit/fn-ptr-single-target/refused.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..5608f3c6a57d7831f6e2f61ed08d49a8907eb567
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/refused.expected
+@@ -0,0 +1,21 @@
++from_field.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++from_branch.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++overwritten_through_reference.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++from_opaque_call.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++track_caller_target.unsupported_construct.\
++	 - Status: FAILURE\
++	 - Description: "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300."
++
++Complete - 0 successfully verified harnesses, 5 failures, 5 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/refused.rs b/tests/expected/uninit/fn-ptr-single-target/refused.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..659d486f279da1d84514b548b245f2824c5b01f8
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/refused.rs
+@@ -0,0 +1,70 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! Calls through a function pointer whose single value the calling body does not prove stay
++//! unsupported, whether or not the harness creates delayed UB analysis targets: a pointer read
++//! from a field, chosen on a branch, overwritten through a reference, or returned by a call, and
++//! a pointer to a `#[track_caller]` function, which reifies to a shim.
++
++fn identity(value: u8) -> u8 {
++    value
++}
++
++fn double(value: u8) -> u8 {
++    value.wrapping_mul(2)
++}
++
++#[track_caller]
++fn tracked(value: u8) -> u8 {
++    value
++}
++
++struct Holder {
++    function: fn(u8) -> u8,
++}
++
++// The copy intrinsic initializes the destination and creates an analysis target.
++#[inline(never)]
++fn seed() {
++    let source = 7u8;
++    let mut destination = 0u8;
++    unsafe { std::ptr::copy_nonoverlapping(&source, &mut destination, 1) };
++    assert!(destination == source);
++}
++
++#[kani::proof]
++fn from_field() {
++    seed();
++    let holder = Holder { function: identity };
++    assert!((holder.function)(1) == 1);
++}
++
++#[kani::proof]
++fn from_branch() {
++    let function: fn(u8) -> u8 = if kani::any() { identity } else { double };
++    assert!(function(1) >= 1);
++}
++
++#[kani::proof]
++fn overwritten_through_reference() {
++    seed();
++    let mut function: fn(u8) -> u8 = identity;
++    let reference = &mut function;
++    *reference = double;
++    assert!(function(1) == 2);
++}
++
++#[kani::proof]
++fn from_opaque_call() {
++    seed();
++    let function = std::hint::black_box(identity as fn(u8) -> u8);
++    assert!(function(1) == 1);
++}
++
++#[kani::proof]
++fn track_caller_target() {
++    seed();
++    let function: fn(u8) -> u8 = tracked;
++    assert!(function(1) == 1);
++}
+diff --git a/tests/expected/uninit/fn-ptr-single-target/repeated-calls.expected b/tests/expected/uninit/fn-ptr-single-target/repeated-calls.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..df8a3ecd2158360edde0ce104d93815c227c340b
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/repeated-calls.expected
+@@ -0,0 +1,6 @@
++repeated_calls_uninitialized.safety_check.\
++	 - Status: FAILURE\
++	 - Description: "Undefined Behavior: Reading from an uninitialized pointer of type `u128`"
++
++Verification failed for - repeated_calls_uninitialized
++Complete - 1 successfully verified harnesses, 1 failures, 2 total.
+diff --git a/tests/expected/uninit/fn-ptr-single-target/repeated-calls.rs b/tests/expected/uninit/fn-ptr-single-target/repeated-calls.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..96366169fce5d7e7d670680cd26a6134a45cbefa
+--- /dev/null
++++ b/tests/expected/uninit/fn-ptr-single-target/repeated-calls.rs
+@@ -0,0 +1,34 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// compile-flags: --edition 2021
++// kani-flags: -Z uninit-checks
++
++//! Two calls through the same function pointer are analyzed independently, as two direct calls
++//! to its target are.
++
++#[inline(never)]
++fn write_tuple(value: *mut (u8, u32, u64)) {
++    unsafe {
++        *value = (1, 2, 3);
++    }
++}
++
++#[kani::proof]
++fn repeated_calls_uninitialized() {
++    let mut first: u128 = 0;
++    let mut second: u128 = 0;
++    let write: fn(*mut (u8, u32, u64)) = write_tuple;
++    write((&mut first as *mut u128).cast());
++    write((&mut second as *mut u128).cast());
++    let _read = second; // UB: This reads a padding byte.
++}
++
++#[kani::proof]
++fn repeated_calls_initialized() {
++    let mut value: u128 = 0;
++    let write: fn(*mut (u8, u32, u64)) = write_tuple;
++    write((&mut value as *mut u128).cast());
++    write((&mut value as *mut u128).cast());
++    value = 42;
++    assert!(value == 42);
++}
+diff --git a/tests/kani/Uninit/fn_ptr_single_target.rs b/tests/kani/Uninit/fn_ptr_single_target.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6f84786b141828f14330a60fb5406084ebfdb59
+--- /dev/null
++++ b/tests/kani/Uninit/fn_ptr_single_target.rs
+@@ -0,0 +1,118 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! Calls through a function pointer with a single proven target are checked as calls to that
++//! target. These are the safe counterparts of `expected/uninit/fn-ptr-single-target`: each target
++//! initializes every byte that is read later, and a plain call needs no delayed UB analysis.
++
++/// Write a value with padding bytes over the `u128` behind `ptr`, then initialize all of it.
++#[inline(never)]
++fn write_full(ptr: *mut u128) {
++    unsafe {
++        *(ptr as *mut (u8, u32, u64)) = (4, 4, 4);
++        *ptr = 7;
++    }
++}
++
++const WRITE: fn(*mut u128) = write_full;
++
++trait Writer {
++    const WRITE: fn(*mut u128);
++}
++
++struct Full;
++
++impl Writer for Full {
++    const WRITE: fn(*mut u128) = write_full;
++}
++
++#[inline(never)]
++fn write_with<W: Writer>(ptr: *mut u128) {
++    (W::WRITE)(ptr)
++}
++
++fn read_own() -> u128 {
++    let mut value: u128 = 0;
++    write_full(&raw mut value);
++    value
++}
++
++fn write_and_return(value: &mut u128) -> &mut u128 {
++    write_full(value as *mut u128);
++    value
++}
++
++fn double(x: u32) -> u32 {
++    x.wrapping_mul(2)
++}
++
++fn add(a: u8, b: u8) -> u8 {
++    a.wrapping_add(b)
++}
++
++// The copy intrinsic initializes the destination and creates an analysis target.
++#[inline(never)]
++fn seed() {
++    let source = 7u8;
++    let mut destination = 0u8;
++    unsafe { std::ptr::copy_nonoverlapping(&source, &mut destination, 1) };
++    assert!(destination == source);
++}
++
++#[kani::proof]
++fn local_reify_initialized() {
++    let mut value: u128 = 0;
++    let write: fn(*mut u128) = write_full;
++    write(&raw mut value);
++    assert!(value == 7);
++}
++
++#[kani::proof]
++fn const_initialized() {
++    let mut value: u128 = 0;
++    WRITE(&raw mut value);
++    assert!(value == 7);
++}
++
++#[kani::proof]
++fn assoc_const_initialized() {
++    let mut value: u128 = 0;
++    write_with::<Full>(&raw mut value);
++    assert!(value == 7);
++}
++
++#[kani::proof]
++fn callee_reads_own_initialized() {
++    let read: fn() -> u128 = read_own;
++    assert!(read() == 7);
++}
++
++#[kani::proof]
++fn returned_alias_initialized() {
++    let mut value: u128 = 0;
++    let write: fn(&mut u128) -> &mut u128 = write_and_return;
++    let alias = write(&mut value);
++    assert!(*alias == 7);
++}
++
++#[kani::proof]
++fn plain_call() {
++    let function: fn(u32) -> u32 = double;
++    let x: u32 = kani::any();
++    assert!(function(x) == x.wrapping_mul(2));
++}
++
++#[kani::proof]
++fn two_arguments() {
++    let function: fn(u8, u8) -> u8 = add;
++    assert!(function(1, 2) == 3);
++}
++
++/// The target is a constructor from another crate, whose body Kani builds.
++#[kani::proof]
++fn constructor_target() {
++    seed();
++    let wrap: fn(u8) -> Option<u8> = Some;
++    assert!(wrap(1) == Some(1));
++}
+diff --git a/tests/ui/explicit-tail-calls/uninit-union-tuple.expected b/tests/ui/explicit-tail-calls/uninit-union-tuple.expected
+new file mode 100644
+index 0000000000000000000000000000000000000000..23ab756f885fa3c9ccc0939f92046db366da2f49
+--- /dev/null
++++ b/tests/ui/explicit-tail-calls/uninit-union-tuple.expected
+@@ -0,0 +1 @@
++error: explicit tail calls (`become`) are not supported by Kani
+diff --git a/tests/ui/explicit-tail-calls/uninit-union-tuple.rs b/tests/ui/explicit-tail-calls/uninit-union-tuple.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bca2919658139cacb27a3c30b3444310edcf9699
+--- /dev/null
++++ b/tests/ui/explicit-tail-calls/uninit-union-tuple.rs
+@@ -0,0 +1,27 @@
++// Copyright Kani Contributors
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// kani-flags: -Z uninit-checks
++
++//! A union argument and a trailing tuple make the uninit visitor inspect the
++//! callee's parameters before reachability visits its body.
++
++#![feature(explicit_tail_calls)]
++#![allow(incomplete_features)]
++
++union Byte {
++    value: u8,
++}
++
++fn target(value: Byte, tail: (u8,)) -> u8 {
++    unsafe { value.value + tail.0 }
++}
++
++#[inline(never)]
++fn forward(value: Byte, tail: (u8,)) -> u8 {
++    become target(value, tail)
++}
++
++#[kani::proof]
++fn tail_call_with_union_argument() {
++    assert_eq!(forward(Byte { value: 1 }, (2,)), 3);
++}

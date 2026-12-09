@@ -31,7 +31,9 @@ import os
 import select
 import signal
 import sys
+import threading
 import time
+import re
 
 PR_SET_PDEATHSIG = 1
 PROC = "/proc"
@@ -114,6 +116,47 @@ class Log:
             print(f"cbmc_wrap: cannot write {self.path}: {err}", file=sys.stderr)
 
 
+PHASE_VALUE = re.compile(rb'"messageText"\s*:\s*("(?:\\.|[^"\\])*")')
+PHASE_PATTERNS = {
+    "symex_s": re.compile(r"Runtime Symex:\s*([0-9.eE+-]+)s"),
+    "solver_s": re.compile(r"Runtime Solver:\s*([0-9.eE+-]+)s"),
+    "decision_procedure_s": re.compile(r"Runtime decision procedure:\s*([0-9.eE+-]+)s"),
+}
+
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        count = os.write(fd, view)
+        view = view[count:]
+
+
+def extract_phase_messages(data, carry, log, pid, goto):
+    """Inspect JSON-UI messages with bounded memory; stdout itself is tee'd byte-for-byte."""
+    old_len = len(carry)
+    pending = carry + data
+    for match in PHASE_VALUE.finditer(pending):
+        if match.end() <= old_len:
+            continue
+        try:
+            message = json.loads(match.group(1).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        values = {}
+        for key, pattern in PHASE_PATTERNS.items():
+            found = pattern.search(message)
+            if found:
+                try:
+                    values[key] = float(found.group(1))
+                except ValueError:
+                    pass
+        if values:
+            log.write({"event": "phase", "pid": pid, "goto": goto, **values})
+    # A messageText field is normally short. Cap parser carry so unusual output cannot add
+    # unbounded overhead; losing phase telemetry never changes stdout or the CBMC result.
+    return pending[-4096:]
+
+
 def env_number(name, default, kind=float):
     raw = os.environ.get(name, "")
     try:
@@ -124,6 +167,7 @@ def env_number(name, default, kind=float):
 
 def main(argv):
     log = Log(os.environ.get("CENSUS_RSS_LOG", ""))
+    phase_log = Log(os.environ.get("CENSUS_PHASE_LOG", ""))
     cap = env_number("CENSUS_RSS_CAP_KIB", 0, int)
     sample = env_number("CENSUS_SAMPLE_S", 0.25)
     beat_every = env_number("CENSUS_BEAT_S", 10.0)
@@ -135,8 +179,17 @@ def main(argv):
 
     parent = os.getpid()
     start = time.monotonic()
+    capture_stdout = bool(phase_log.path and "--json-ui" in argv)
+    if capture_stdout:
+        read_out, write_out = os.pipe()
+    else:
+        read_out = write_out = None
     pid = os.fork()
     if pid == 0:
+        if capture_stdout:
+            os.close(read_out)
+            os.dup2(write_out, 1)
+            os.close(write_out)
         try:
             os.setpgid(0, 0)
         except OSError:
@@ -151,6 +204,8 @@ def main(argv):
             os.execv(real, [real] + argv)
         except OSError:
             os._exit(127)
+    if capture_stdout:
+        os.close(write_out)
     try:
         os.setpgid(pid, pid)  # also from the parent, so the group exists before any sampling
     except OSError:
@@ -165,8 +220,25 @@ def main(argv):
         poller.register(pidfd, select.POLLIN)
     except (AttributeError, OSError):
         pidfd, poller = None, None
-
     peak, group_peak, most, capped, last_beat = 0, 0, 0, False, start
+    stdout_thread = None
+    if capture_stdout:
+        def forward_stdout():
+            carry = b""
+            relay = True
+            while True:
+                chunk = os.read(read_out, 65536)
+                if not chunk:
+                    return
+                if relay:
+                    try:
+                        write_all(1, chunk)
+                    except BrokenPipeError:
+                        relay = False
+                carry = extract_phase_messages(chunk, carry, phase_log, pid, goto)
+
+        stdout_thread = threading.Thread(target=forward_stdout, daemon=True)
+        stdout_thread.start()
     while True:
         done, status, usage = os.wait4(pid, os.WNOHANG)
         if done == pid:
@@ -191,11 +263,14 @@ def main(argv):
             time.sleep(sample)
     if pidfd is not None:
         os.close(pidfd)
+    wall = time.monotonic() - start
     leftovers = group_members(pid)
     if leftovers:
         kill_group(pid)  # a solver must not outlive its CBMC
+    if stdout_thread is not None:
+        stdout_thread.join()
+        os.close(read_out)
 
-    wall = time.monotonic() - start
     record = {"event": "end", "pid": pid, "goto": goto, "wall_s": round(wall, 3),
               "maxrss_kib": max(peak, usage.ru_maxrss), "ru_maxrss_kib": usage.ru_maxrss,
               "group_peak_kib": group_peak, "hwm_sampled_kib": peak, "max_procs": most,

@@ -38,6 +38,8 @@ if [[ -n "$rustflags" ]]; then
   export RUSTFLAGS="$rustflags"
 fi
 export CENSUS_RSS_LOG="$out/cbmc-rss.jsonl"
+export CENSUS_PHASE_LOG="$out/cbmc-phase.jsonl"
+export TIME_COMPILER=1
 CENSUS_RSS_CAP_KIB=$(jq -r '.rss_cap_kib' "$out/request.json")
 export CENSUS_RSS_CAP_KIB
 [[ $(command -v cbmc) == */shim/cbmc ]] || { echo "census: cbmc shim is not first on PATH" >&2; exit 1; }
@@ -60,7 +62,7 @@ sampler=$!
 
 {
   echo "argv: $std/scripts/run-kani.sh --path $std --kani-args ${kargs[*]}"
-  env | grep -E '^(KANI_|CENSUS_|PATH=|RUSTFLAGS=)' | sort
+  env | grep -E '^(KANI_|CENSUS_|PATH=|RUSTFLAGS=|TIME_COMPILER=)' | sort
 } > "$out/invocation.txt"
 
 set +e

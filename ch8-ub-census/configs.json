@@ -16,21 +16,21 @@
     "harness_prefix": "slice::sort::shared::smallsort::"
   },
   "kani": {
-    "u3b": {
-      "label": "Kani stage B on the U3 base and nightly-2026-11-21",
+    "nobarrier": {
+      "label": "Diagnostic Kani without the unresolved fn barrier on union-free value layouts",
       "repo": "https://github.com/Tiramisu-Cake/kani.git",
-      "branch": "ch8-ub-census/u3b-20261210",
-      "commit": "c0fa6156e1d682354fef6b5000af8279a9be80b7",
-      "tree": "24145ff181069302aedbc0333242d6711760988b",
+      "branch": "ch8-ub-census/nobarrier-20261211",
+      "commit": "469af0c5ea64931f8de0bcfc66e9b9c0385b2b49",
+      "tree": "67bf82001149d2fe530a07c2caaafd164a53c995",
       "parents": [
-        "2a885e074e34fd77300bacfbd6165a7e427e9215"
+        "c0fa6156e1d682354fef6b5000af8279a9be80b7"
       ],
       "use_std_toml": false
     }
   },
   "configs": {
-    "U3B": {
-      "kani": "u3b",
+    "NOBARRIER": {
+      "kani": "nobarrier",
       "flags": [
         "-Z",
         "uninit-checks"
@@ -51,7 +51,7 @@
     "runner_cap_budget_note": "ceiling on jobs x rss_cap_kib of one invocation (here or in run.census_retry.resources), of the runner's 15 GiB available: 12 GiB for --jobs >= 2 (several CBMC plus kani-driver and goto-instrument side by side), 13 GiB only for --jobs=1 (one CBMC at a time); the memguard floor of 1 GiB covers the rest. Attempt 1 died at 2 x 13 GiB",
     "memguard_min_available_kib": 1048576,
     "resources_note": "U3 on the N8 head: the resources of the N8 census (run 47650109015) and of its attempt 3 retry: one CBMC at a time (--jobs=1) with a 13 GiB cap on its process group",
-    "previous_runs_note": "Compare measured U3B rows with the frozen U3 rows of run 48103199984."
+    "previous_runs_note": "Compare only with the frozen rows from U3B run 48329270466."
   },
   "controls": {
     "roots": {

@@ -1,19 +1,26 @@
 {
   "attempt": 0,
-  "branch": "ci/ch8-ub-census-u3b-20261210",
+  "branch": "ci/ch8-ub-census-nobarrier-20261211",
   "go": false,
   "inputs_sha256": {
-    "../.github/workflows/ch8-ub-census.yml": "f037459e3904046251e3d199f58997733f3659654ea16b9de5775d7ce045c897",
-    "cbmc_wrap.py": "b51ec03ed44d5cd4ae7e1ba796846a371001c601932ee6c094f8b89fea48e4d1",
-    "census.py": "0d53ebfda336f90c5805417c630f00f657214507a2970d3d0c5553e668d235e2",
-    "configs.json": "c8d0fa15017d7b51d3972c46dc7c93ec20a44de02a464754d5fe871cc26b5887",
+    "../.github/workflows/ch8-ub-census.yml": "b5d89d331c47fa201435ffe42069e6a8a4e6fda2fc21dbb75f94a3dafc04e885",
+    "cbmc_wrap.py": "794da72df387cfefe8e6c9ba52e61b24fa366f6f8e2b4f087e8ce90317dd7316",
+    "census.py": "e8b04110106a13a33e0412aa6af395691f89b4fdb2a1246755c99c78da42ca9e",
+    "check-nobarrier-controls.py": "f40646dc40d9b2f67fbceffb5a1fbf4f1c15b164b11a5f002913bc9494eeca25",
+    "compare-nobarrier.py": "29e6042845026094f198fd137b624887c9e869724d27a61ffc5cede3b01bb8b7",
+    "configs.json": "388ee479261e7622fc34183f6f3fc5c40d6011deacf1a9668962dd2e291b01bd",
     "harnesses.tsv": "b7c28233bd183505eda88ae0efadd2889e1eeaba98ec640844f06f43f135d7ff",
+    "kani-nobarrier/input.patch": "b0c4a9e074f9a0474b06f6dadafcb03ab71ed5581adc97bd10a8cac3daac6657",
+    "kani-nobarrier/nobarrier.commit": "a62ca92833f511aee647b13728dd4d7b30b77635a03fd6950da30532d59d88a1",
     "known-issues.json": "51bb614cbf77f6d280988fd3c447da8ec93fefa6e6648fc56c6c1eb653fbbcc3",
+    "measure-telemetry.py": "5aeec862c4eed22afbeec9080e5f3c6143bfa364c76eb67cc2511826eda19c59",
+    "nobarrier_controls.rs": "b440088656d2d8bd421fcd242cd0955cf45ce3c274b26c75ce825be3d2ae54df",
     "pack-outputs.sh": "c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2",
     "previous/harnesses-791b83df97.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
-    "run-invocation.sh": "f31e161ea5145619f38d1e92065d48a48b31e88103ca9dda21c688b2bdf28357"
+    "run-invocation.sh": "4c3fd26a47ee8e2ff90adf2e24835c22c452b357cd05e83bea99b27c11ff996d",
+    "u3b-run-48329270466.csv": "de431ab6b5ef87c323a6d17d6e17be639473a42497f8625e3cba2d94b8513328"
   },
-  "note": "Stage B coverage on the exact 50 U3 UNSUPPORTED rows and five U3 anchors. One measured subset with unchanged U3 per-harness limits; no reuse or carry. The trigger changes only go and attempt. proof_credit=NONE.",
+  "note": "Diagnostic measurement on the exact U3B subset and limits, compared with run 48329270466. The two small controls gate the matrix. proof_credit=NONE.",
   "proof_credit": "NONE",
   "reuse": [],
   "run": {
@@ -79,7 +86,7 @@
         "slice::sort::shared::smallsort::verify::types::sorted_permutation_traits_fallback_cell_u8_n0_to2"
       ],
       "configs": [
-        "U3B"
+        "NOBARRIER"
       ],
       "shard_size": 11
     },
