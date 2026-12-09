@@ -744,7 +744,8 @@ def cmd_gate(args):
             problems.append(f"{name} digest differs")
     expected_inputs = {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
                        "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh", WORKFLOW,
-                       PREVIOUS_LIST}
+                       PREVIOUS_LIST, "compare-u3b-wide.py", "u3b-wide-baseline.csv",
+                       "u3b-wide-baseline.json", "u3b-wide-baseline-failures.json"}
     if set(request.get("inputs_sha256", {})) != expected_inputs:
         problems.append("inputs_sha256 must list exactly " + ", ".join(sorted(expected_inputs)))
     configs = load_configs()

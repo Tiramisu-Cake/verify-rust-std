@@ -3,15 +3,19 @@
   "branch": "ci/ch8-ub-census-u3b-wide-20261211",
   "go": false,
   "inputs_sha256": {
-    "../.github/workflows/ch8-ub-census.yml": "9c376ef9e95147662437204b9cbe72b2c9e2e503e06a3484e2ca4133d56b3ebb",
+    "../.github/workflows/ch8-ub-census.yml": "3f91093638a2fa4521c4cd9fb2cf38a46855927a41dbd59bd9de0fee28c834ff",
     "cbmc_wrap.py": "b51ec03ed44d5cd4ae7e1ba796846a371001c601932ee6c094f8b89fea48e4d1",
-    "census.py": "0d53ebfda336f90c5805417c630f00f657214507a2970d3d0c5553e668d235e2",
+    "census.py": "49341bac946ffa6bc6f0db636bdbd5d256e71ade4cb8a1cdea2b7f9ee480cc08",
     "configs.json": "c8d0fa15017d7b51d3972c46dc7c93ec20a44de02a464754d5fe871cc26b5887",
     "harnesses.tsv": "b7c28233bd183505eda88ae0efadd2889e1eeaba98ec640844f06f43f135d7ff",
     "known-issues.json": "51bb614cbf77f6d280988fd3c447da8ec93fefa6e6648fc56c6c1eb653fbbcc3",
     "pack-outputs.sh": "c03e3c52f25446d483cfb5ff7e8090abb4d8b58a20610a5a4b5348ab8c9ccab2",
     "previous/harnesses-791b83df97.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
-    "run-invocation.sh": "f31e161ea5145619f38d1e92065d48a48b31e88103ca9dda21c688b2bdf28357"
+    "run-invocation.sh": "f31e161ea5145619f38d1e92065d48a48b31e88103ca9dda21c688b2bdf28357",
+    "compare-u3b-wide.py": "f323369fca1a0ca6513935f5120119d9bd741f2aff2e5c1f6d0ac6afe06c4587",
+    "u3b-wide-baseline.csv": "89a4dce33a451e6ad4ab370bca136174aa289a91e6e7f124d7d7069ccb5d290d",
+    "u3b-wide-baseline.json": "58b3233229e98e832c6c011b41c9d247dc81236a464a355d43f8ff0ef75837e3",
+    "u3b-wide-baseline-failures.json": "59ed435d7ddf56894c583b77d2b047e8e5cfa0c84b28ed2a02e9bebe83407e25"
   },
   "note": "Stage B wide replay of exactly the 131 VERIFIED and 8 FAILED U3 rows from run 48103199984; same U3B Kani and Std identity, argv and per-harness limits; 13 explicit subset shards of at most 11 rows; proof_credit=NONE.",
   "proof_credit": "NONE",

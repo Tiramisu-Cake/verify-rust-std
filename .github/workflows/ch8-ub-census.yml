@@ -353,9 +353,9 @@ jobs:
         if: always()
         run: |
           rc=0
-          python3 -B ctl/ch8-ub-census/compare-u3b.py "$RUNNER_TEMP/summary" \
+          python3 -I ctl/ch8-ub-census/compare-u3b-wide.py "$RUNNER_TEMP/summary" \
             "$RUNNER_TEMP/in" || rc=$?
-          cat "$RUNNER_TEMP/summary/U3B-COVERAGE.md" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/summary/U3B-WIDE-COVERAGE.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$rc"
       - name: Upload summary
         if: always()
