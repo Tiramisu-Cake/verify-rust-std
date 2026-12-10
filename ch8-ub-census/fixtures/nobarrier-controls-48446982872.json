@@ -1,0 +1,67 @@
+{
+  "schema_version": "0.1.0",
+  "run_state": "COMPLETE",
+  "kani_commit": "f40cf2a322803c3e2e4ceadfbed1bcaa96c90569",
+  "kani_commit_dirty": false,
+  "tools": {
+    "kani": "0.68.0",
+    "rustc": "1.102.0-nightly (c7d5ba59d 2026-11-20)",
+    "cbmc": "6.11.0 (cbmc-6.11.0)"
+  },
+  "harnesses": [
+    {
+      "name": "plain_reaches_assertion",
+      "outcome": {
+        "kind": "COMPLETED",
+        "verdict": "FAILURE"
+      },
+      "failed_properties": [
+        {
+          "id": "plain_reaches_assertion.panic.1",
+          "description": "\"nobarrier_plain_result\"",
+          "class": "panic",
+          "file": "/home/runner/work/verify-rust-std/verify-rust-std/ctl/ch8-ub-census/nobarrier_controls.rs",
+          "line": "22",
+          "trace_available": true,
+          "status": "FAILURE"
+        }
+      ]
+    },
+    {
+      "name": "union_keeps_barrier",
+      "outcome": {
+        "kind": "COMPLETED",
+        "verdict": "FAILURE"
+      },
+      "failed_properties": [
+        {
+          "id": "invoke_union.unsupported_construct.1",
+          "description": "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300.",
+          "class": "unsupported_construct",
+          "file": "/home/runner/work/verify-rust-std/verify-rust-std/ctl/ch8-ub-census/nobarrier_controls.rs",
+          "line": "40",
+          "trace_available": true,
+          "status": "FAILURE"
+        }
+      ]
+    },
+    {
+      "name": "union_in_enum_keeps_barrier",
+      "outcome": {
+        "kind": "COMPLETED",
+        "verdict": "FAILURE"
+      },
+      "failed_properties": [
+        {
+          "id": "invoke_optional.unsupported_construct.1",
+          "description": "Kani does not support memory initialization checks across calls through function pointers. For more information about planned support, see https://github.com/model-checking/kani/issues/3300.",
+          "class": "unsupported_construct",
+          "file": "/home/runner/work/verify-rust-std/verify-rust-std/ctl/ch8-ub-census/nobarrier_controls.rs",
+          "line": "61",
+          "trace_available": true,
+          "status": "FAILURE"
+        }
+      ]
+    }
+  ]
+}

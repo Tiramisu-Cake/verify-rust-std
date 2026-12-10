@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -2634,7 +2635,7 @@ class NoBarrierTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256((Path(HERE) / name).read_bytes()).hexdigest(),
                              digest, name)
         self.assertEqual((req["branch"], req["go"], req["attempt"], req["reuse"],
-                          req["proof_credit"]), (NOBARRIER_BRANCH, False, 0, [], "NONE"))
+                          req["proof_credit"]), (NOBARRIER_BRANCH, False, 1, [], "NONE"))
         self.assertEqual(req["run"], {"census_configs": [], "controls": [], "discover": False,
                                       "census_subset": self.subset})
         self.assertEqual(census.check_selection(req, self.configs), [])
@@ -2674,7 +2675,7 @@ class NoBarrierTests(unittest.TestCase):
         outputs = self.root / "output"
         ref = "refs/heads/" + NOBARRIER_BRANCH
         for go, branch, want in ((False, ref, 1), (True, "refs/heads/main", 1), (True, ref, 0)):
-            census.write_json(request, dict(self.request, go=go, attempt=int(go)))
+            census.write_json(request, dict(self.request, go=go))
             proc = subprocess.run([sys.executable, "-I", runner, "gate", "--ref", branch,
                                    "--github-output", outputs], capture_output=True, text=True)
             self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
@@ -2831,43 +2832,52 @@ class NoBarrierTests(unittest.TestCase):
         self.assertEqual(census.main(aggregate), 1)
         self.assertEqual(compare().returncode, 1)
 
+    def test_diagnostic_controls_enable_unstable_options_before_cbmc_args(self):
+        steps = self.workflow()["jobs"]["diagnostic-controls"]["steps"]
+        step = next(s for s in steps if s["name"] == "Check the three expected failures before the census")
+        script = step["run"].replace("\\" + "\n", " ")
+        argv, = [shlex.split(line, comments=True) for line in script.splitlines()
+                 if line.lstrip().startswith("./scripts/kani ")]
+        kani_options = argv[:argv.index("--cbmc-args")]
+        self.assertIn(("-Z", "unstable-options"), list(zip(kani_options, kani_options[1:])))
+
     def test_diagnostic_controls_require_exact_property_and_site(self):
         tool = Path(HERE) / "check-nobarrier-controls.py"
-        source = (Path(HERE) / "nobarrier_controls.rs").read_text().splitlines()
-        barrier = "Kani does not support memory initialization checks across calls through function pointers."
-        props = [
-            ("plain_reaches_assertion", "expect-plain-assertion", "assertion",
-             "nobarrier_plain_result"),
-            ("union_keeps_barrier", "expect-union-barrier", "unsupported_construct",
-             barrier),
-            ("union_in_enum_keeps_barrier", "expect-enum-union-barrier", "unsupported_construct",
-             barrier),
-        ]
-        entries = [
-            export_entry(name, verdict="FAILURE",
-                         failed=[prop(f"{name}.{cls}.1", cls, message, "nobarrier_controls.rs",
-                                      str(next(i for i, text in enumerate(source, 1) if marker in text)))])
-            for name, marker, cls, message in props
-        ]
-        export = {
-            "run_state": "COMPLETE", "kani_commit": NOBARRIER_KANI, "kani_commit_dirty": False,
-            "tools": {"cbmc": "6.11.0 (cbmc-6.11.0)"}, "harnesses": entries,
+        fixture = Path(HERE) / "fixtures" / "nobarrier-controls-48446982872.json"
+        export = census.load_json(fixture)
+        plain, union, union_in_enum = export["harnesses"]
+        self.assertEqual(plain["name"], "plain_reaches_assertion")
+        check, = plain["failed_properties"]
+        enum_check, = union_in_enum["failed_properties"]
+
+        def with_plain_checks(checks):
+            return dict(export, harnesses=[dict(plain, failed_properties=checks), union, union_in_enum])
+
+        variants = {
+            "recorded export": (export, 0),
+            "wrong plain class": (with_plain_checks([dict(check, **{"class": "assertion"})]), 1),
+            "wrong plain message": (with_plain_checks([dict(check, description='"other_result"')]), 1),
+            "plain message suffix": (with_plain_checks([dict(check, description='"nobarrier_plain_result extra"')]), 1),
+            "two pairs of outer quotes": (with_plain_checks([dict(check, description='""nobarrier_plain_result""')]), 1),
+            "wrong plain line": (with_plain_checks([dict(check, line="23")]), 1),
+            "two failed properties": (with_plain_checks([check, enum_check]), 1),
+            "partial export": (dict(export, run_state="PARTIAL"), 1),
+            "null harness list": (dict(export, harnesses=None), 1),
+            "wrong Kani": (dict(export, kani_commit=NOBARRIER_KANI_R0), 1),
+            "missing enum control": (dict(export, harnesses=[plain, union]), 1),
+            "wrong enum line": (dict(export, harnesses=[plain, union,
+                dict(union_in_enum, failed_properties=[dict(enum_check, line="1")])]), 1),
+            "lost enum barrier": (dict(export, harnesses=[plain, union,
+                export_entry("union_in_enum_keeps_barrier", verdict="SUCCESS")]), 1),
         }
+
         path = self.root / "control.json"
-        bad_check = dict(entries[2]["failed_properties"][0], line="1")
-        wrong_site = entries[:2] + [dict(entries[2], failed_properties=[bad_check])]
-        no_barrier = entries[:2] + [export_entry("union_in_enum_keeps_barrier", verdict="SUCCESS")]
-        variants = [(export, 0), (dict(export, run_state="PARTIAL"), 1),
-                    (dict(export, harnesses=None), 1),
-                    (dict(export, kani_commit=NOBARRIER_KANI_R0), 1),
-                    (dict(export, harnesses=entries[:2]), 1),
-                    (dict(export, harnesses=wrong_site), 1),
-                    (dict(export, harnesses=no_barrier), 1)]
-        for document, want in variants:
-            census.write_json(path, document)
-            proc = subprocess.run([sys.executable, "-B", tool, path],
-                                  capture_output=True, text=True)
-            self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
+        for label, (document, want) in variants.items():
+            with self.subTest(label=label):
+                census.write_json(path, document)
+                proc = subprocess.run([sys.executable, "-B", tool, path],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, want, proc.stdout + proc.stderr)
 
     def test_kani_objects_and_patch(self):
         repo = os.environ.get("CENSUS_KANI_REPO")

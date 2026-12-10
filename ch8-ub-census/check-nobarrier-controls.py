@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "nobarrier_controls.rs"
 FN_POINTER_BARRIER = "Kani does not support memory initialization checks across calls through function pointers."
 CONTROLS = {
-    "plain_reaches_assertion": ("expect-plain-assertion", "assertion", "nobarrier_plain_result"),
+    "plain_reaches_assertion": ("expect-plain-assertion", "panic", "nobarrier_plain_result"),
     "union_keeps_barrier": (
         "expect-union-barrier",
         "unsupported_construct",
@@ -46,8 +46,15 @@ def validate(export, pin):
         census.require(isinstance(checks, list) and len(checks) == 1,
                        f"{name}: expected one failed property")
         check = checks[0]
+        message = check["description"]
+        if name == "plain_reaches_assertion":
+            if message.startswith('"') and message.endswith('"'):
+                message = message[1:-1]
+            description_matches = message == description
+        else:
+            description_matches = message.startswith(description)
         census.require(
-            check["class"] == prop_class and check["description"].startswith(description)
+            check["class"] == prop_class and description_matches
             and Path(check["file"]).name == SOURCE.name and str(check["line"]) == str(line),
             f"{name}: unexpected failed property {check}",
         )
