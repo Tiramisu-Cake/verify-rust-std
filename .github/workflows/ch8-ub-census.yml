@@ -155,7 +155,7 @@ jobs:
           out="$RUNNER_TEMP/nobarrier-controls"
           mkdir -p "$out"
           status=0
-          ./scripts/kani "$ctl/nobarrier_controls.rs" -Z uninit-checks \
+          ./scripts/kani "$ctl/nobarrier_controls.rs" -Z unstable-options -Z uninit-checks \
             --harness-timeout 60s -Z export-json --export-json "$out/export.json" \
             --cbmc-args --object-bits 12 || status=$?
           echo "$status" > "$out/run.exit"
