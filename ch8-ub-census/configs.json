@@ -3,10 +3,10 @@
   "proof_credit": "NONE",
   "std": {
     "repository": "Tiramisu-Cake/verify-rust-std",
-    "census_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
-    "census_tree": "d86ab26b91860be1619448d8189dd031469f7d06",
-    "control_commit": "7af9e6891f4abdccab4888710231eb5033934535",
-    "control_tree": "ae994a364e1e89c290ce8cfdd8d5315e60793c1a",
+    "census_commit": "a7281981c5f192793d680637bfa4a50853626026",
+    "census_tree": "3736cfec75d251f796435e4e03db004d64ff1dd3",
+    "control_commit": "5b4f1d881ce7825ae4c035bbd6b1c2dd1fd3dd10",
+    "control_tree": "f59bf218b7721528cfd8704b4f64d4cd38e2ebfe",
     "control_delta": [
       ":100644 100644 71d72d7cc12499faffbf8ba8e42876f6c6235271 8fabd8e02352cd73977f8fb28284aa70096392bb M\tlibrary/core/src/slice/sort/shared/smallsort.rs",
       ":000000 100644 0000000000000000000000000000000000000000 8e5aa8a9fe476838589496681f8d2028dec22cac A\tlibrary/core/src/slice/sort/shared/smallsort/ub_census.rs"
@@ -74,7 +74,8 @@
       },
       "control_commit": "0c101b2d3974ae57b4a3005d22c51a06b6ca09e8"
     },
-    "control_note": "M9: the M8 overlay 14ac8cfc3a with two NonZeroU8 network roots appended to ub_census.rs (blob be89758eb1 -> 8e5aa8a9fe); the M8 roots keep their text and line numbers, smallsort.rs is the M8 blob"
+    "control_note": "M10: the M9 overlay 7af9e6891f rebuilt on C4 (the same delta: smallsort.rs is the M8 blob, ub_census.rs blob 8e5aa8a9fe with the M8 roots and the two NonZeroU8 network roots)",
+    "census_note": "C4: the #752 head ba127f03ae plus one commit that deletes the kani::Arbitrary impls for Duration (time.rs), Saturating<T> and Wrapping<T> (num/) and the import only the two num impls used; kani_core on Kani main provides them since kani PRs 5270 and 5271 and core fails with E0119 otherwise. No SmallSort file changes, so the 255 harnesses and the line map from 791b83df97 are those of ba127f03ae"
   },
   "kani": {
     "main4": {
@@ -88,19 +89,6 @@
       ],
       "toolchain": "nightly-2026-11-23",
       "upstream_note": "head of upstream model-checking/kani main on 2026-12-14 (Automatic cargo update, PR 5309); built from the public repository by commit id, so the run needs no fork push for it. The local ref ch8-ub-census/main4-20261214 names the same commit",
-      "use_std_toml": false
-    },
-    "main4tc": {
-      "label": "Kani main 43434091 with nightly-2026-11-21 (fallback)",
-      "repo": "https://github.com/Tiramisu-Cake/kani.git",
-      "branch": "ch8-ub-census/main4-tc1121-20261214",
-      "commit": "0e8d96444bc104312327c28303d529a0da77a2f3",
-      "tree": "c475dedb7f9f4667abdceb984650a3394ac652d3",
-      "parents": [
-        "43434091158fb9abbcd9ab218bd9b048098b5996"
-      ],
-      "toolchain": "nightly-2026-11-21",
-      "upstream_note": "fallback only, as in U3: the parent is main4 and the only path changed is rust-toolchain.toml, byte for byte the organizer pin's (blob 7f0da183ec); no config uses it unless the clean main fails the build and discovery gate",
       "use_std_toml": false
     }
   },

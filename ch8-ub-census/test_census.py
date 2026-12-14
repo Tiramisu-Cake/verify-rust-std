@@ -2613,22 +2613,24 @@ class CarryTests(unittest.TestCase):
 MAIN4_KANI = "43434091158fb9abbcd9ab218bd9b048098b5996"
 MAIN4_TREE = "b180a1866fc81d76c921096217375e8e11494bcc"
 MAIN4_PARENT = "5cc279ed661517b473331148347c7c8c72523c9e"
-TC_KANI = "0e8d96444bc104312327c28303d529a0da77a2f3"
-TC_TREE = "c475dedb7f9f4667abdceb984650a3394ac652d3"
 MAIN_TOOLCHAIN_BLOB = "864a9691aa2c3f1a51f652bc52c388cdad51edb6"
-PIN_TOOLCHAIN_BLOB = "7f0da183eccb81b65dbcf69b81cf4f39c4b78304"
 MAIN4_BRANCH = "ci/ch8-ub-census-main4-20261214"
 M8 = "14ac8cfc3a8ad883e52508e7442e69181fd5d211"
 M9 = "7af9e6891f4abdccab4888710231eb5033934535"
-M9_TREE = "ae994a364e1e89c290ce8cfdd8d5315e60793c1a"
+# The census head C4: the #752 head ba127f03ae without the three kani::Arbitrary impls that
+# Kani main's kani_core provides; M10: the M9 overlay rebuilt on C4.
+PR752_HEAD = "ba127f03ae0e850257ffa8f280a82c53b784b289"
+C4 = "a7281981c5f192793d680637bfa4a50853626026"
+C4_TREE = "3736cfec75d251f796435e4e03db004d64ff1dd3"
+C4_FILES = ["library/core/src/num/saturating.rs", "library/core/src/num/wrapping.rs",
+            "library/core/src/time.rs"]
+M10 = "5b4f1d881ce7825ae4c035bbd6b1c2dd1fd3dd10"
+M10_TREE = "f59bf218b7721528cfd8704b4f64d4cd38e2ebfe"
 UB = "slice::sort::shared::smallsort::ub_census::"
 FLAGS = {"A4": ([], "none"), "V4": (["-Z", "valid-value-checks"], "validity"),
          "U4": (["-Z", "uninit-checks"], "uninit")}
-# The Kani of the census configs, the discovery and the controls: main4 in the prep commit;
-# main4tc (main4 with the pin's nightly-2026-11-21) in the fallback prep, which changes only that
-# key in configs.json and RUN-REQUEST.json.
-KANIS = {"main4": (MAIN4_KANI, "https://github.com/model-checking/kani.git"),
-         "main4tc": (TC_KANI, "https://github.com/Tiramisu-Cake/kani.git")}
+# The Kani of the census configs, the discovery and the controls.
+KANIS = {"main4": (MAIN4_KANI, "https://github.com/model-checking/kani.git")}
 LAYOUT_JOBS = {"A4": 2, "V4": 5, "U4": 20}
 HOSTS = {"A4": "A4-l2", "V4": "V4-l3", "U4": "U4-l3"}
 # Run step 280 min; Kani build plus the instrumented Std compile took up to 13 + 10 min in U3.
@@ -2666,8 +2668,8 @@ def read_layout():
 
 class Main4Tests(unittest.TestCase):
     """The committed MAIN4 files: A4, V4 and U4 on Kani main 43434091 (main4, its own
-    nightly-2026-11-23; main4tc in the fallback prep), all 255 harnesses each in the 27 jobs of
-    layout-main4.tsv, 3600 s; the controls of that Kani on overlay M9; the pr752 controls on
+    nightly-2026-11-23) and Std C4, all 255 harnesses each in the 27 jobs of
+    layout-main4.tsv, 3600 s; the controls of that Kani on overlay M10; the pr752 controls on
     each config's last job; the build and discovery of that Kani before any census or control
     job; nothing reused."""
 
@@ -2702,23 +2704,23 @@ class Main4Tests(unittest.TestCase):
         c, n8 = self.configs, _LOAD_CONFIGS(N8_DIR)
         self.assertEqual(c["configs"], {name: {"kani": self.key, "flags": flags, "ub_class": ub}
                                         for name, (flags, ub) in FLAGS.items()})
-        self.assertEqual(set(c["kani"]), {"main4", "main4tc"})
-        m, t = c["kani"]["main4"], c["kani"]["main4tc"]
+        self.assertEqual(set(c["kani"]), {"main4"})
+        m = c["kani"]["main4"]
         self.assertEqual((m["repo"], m["branch"], m["commit"], m["tree"], m["parents"],
                           m["toolchain"], m["use_std_toml"]),
                          ("https://github.com/model-checking/kani.git", "main", MAIN4_KANI,
                           MAIN4_TREE, [MAIN4_PARENT], "nightly-2026-11-23", False))
-        self.assertEqual((t["repo"], t["branch"], t["commit"], t["tree"], t["parents"],
-                          t["toolchain"], t["use_std_toml"]),
-                         ("https://github.com/Tiramisu-Cake/kani.git",
-                          "ch8-ub-census/main4-tc1121-20261214", TC_KANI, TC_TREE, [MAIN4_KANI],
-                          "nightly-2026-11-21", False))
         self.assertEqual(c["discovery"]["kani"], self.key)
-        # Std: the census head of N8 and U3; the control commit is the overlay M9.
-        changed = ("control_commit", "control_tree", "control_delta", "control_note")
+        # Std: the census head is C4 (the N8 and U3 head ba127f03ae for Kani main); the control
+        # commit is the overlay M10 on it; the harness list and the line map are N8's.
+        changed = ("census_commit", "census_tree", "census_note", "control_commit",
+                   "control_tree", "control_delta", "control_note")
         self.assertEqual({k: v for k, v in c["std"].items() if k not in changed},
                          {k: v for k, v in n8["std"].items() if k not in changed})
-        self.assertEqual((c["std"]["control_commit"], c["std"]["control_tree"]), (M9, M9_TREE))
+        self.assertEqual(n8["std"]["census_commit"], PR752_HEAD)
+        self.assertEqual((c["std"]["census_commit"], c["std"]["census_tree"]), (C4, C4_TREE))
+        self.assertEqual((c["std"]["control_commit"], c["std"]["control_tree"]),
+                         (M10, M10_TREE))
         self.assertEqual(c["std"]["control_delta"][0], n8["std"]["control_delta"][0])
         self.assertEqual(c["std"]["control_delta"][1],
                          ":000000 100644 0000000000000000000000000000000000000000 "
@@ -2763,10 +2765,9 @@ class Main4Tests(unittest.TestCase):
                          {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
                           "cbmc_wrap.py", "run-invocation.sh", "pack-outputs.sh",
                           "layout-main4.tsv", census.WORKFLOW, census.PREVIOUS_LIST})
-        # The prep is attempt 0; the fallback prep follows the trigger of attempt 1.
+        # The prep of round 1 follows the retrigger of attempt 3 (run 49389756734).
         self.assertEqual((req["branch"], req["go"], req["attempt"], req["reuse"],
-                          req["proof_credit"]),
-                         (MAIN4_BRANCH, False, {"main4": 0, "main4tc": 1}[self.key], [], "NONE"))
+                          req["proof_credit"]), (MAIN4_BRANCH, False, 3, [], "NONE"))
         self.assertEqual(req["run"], {"census_configs": ["A4", "V4", "U4"],
                                       "controls": [self.key], "discover": True,
                                       "pr_controls": {"configs": ["A4", "V4", "U4"]}})
@@ -2776,7 +2777,7 @@ class Main4Tests(unittest.TestCase):
         self.assertEqual(on["push"], {"branches": [MAIN4_BRANCH],
                                       "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
         self.assertEqual(wf["env"], {"STD_CENSUS_SHA": self.configs["std"]["census_commit"],
-                                     "STD_CONTROL_SHA": M9})
+                                     "STD_CONTROL_SHA": M10})
 
     def test_layout_file(self):
         """27 jobs; each config lists all 255 once; a heavy job holds at most four rows that were
@@ -3034,12 +3035,12 @@ class Main4Tests(unittest.TestCase):
             req = census.load_json(os.path.join(out, inv, "request.json"))
             self.assertEqual((req["kind"], req["flags"], req["kani"]["commit"],
                               req["std_commit"], req["std_tree"], req["harness_timeout"]),
-                             ("control", flags, self.commit, M9, M9_TREE, "3600s"))
+                             ("control", flags, self.commit, M10, M10_TREE, "3600s"))
             self.assertEqual([h["harness"] for h in req["harnesses"]],
                              [roots[k]["harness"] for k in keys])
             self.assertEqual([h["marker"] for h in req["harnesses"]],
                              [roots[k].get("marker", roots[k]["class"]) for k in keys])
-        # The marked reads of ub_census.rs on M9 (blob 8e5aa8a9fe): the M8 lines and the
+        # The marked reads of ub_census.rs on M10 (blob 8e5aa8a9fe, as on M9): the M8 lines and the
         # appended NonZeroU8 read.
         text = read_text(os.path.join(self.std, req["control_file"])).splitlines()
         self.assertEqual(req["read_lines"], {"validity": 70, "uninit": 110, "nonzero": 179})
@@ -3168,9 +3169,8 @@ class Main4Tests(unittest.TestCase):
             CrossRunAggregateTests.TOOLS = old_tools
 
     def test_main4_kani_commits(self):
-        """With CENSUS_KANI_REPO naming a local Kani clone that has both commits: main4 is the
-        upstream head with its own nightly-2026-11-23; the fallback's parent is main4 and its
-        only change is rust-toolchain.toml, byte for byte the pin's (nightly-2026-11-21)."""
+        """With CENSUS_KANI_REPO naming a local Kani clone that has the commit: main4 is the
+        upstream head with its own nightly-2026-11-23."""
         repo = os.environ.get("CENSUS_KANI_REPO")
         if not repo:
             self.skipTest("CENSUS_KANI_REPO not set")
@@ -3184,36 +3184,40 @@ class Main4Tests(unittest.TestCase):
                          MAIN_TOOLCHAIN_BLOB)
         self.assertIn('channel = "nightly-2026-11-23"',
                       git("cat-file", "-p", MAIN_TOOLCHAIN_BLOB))
-        tc = git("cat-file", "-p", TC_KANI).splitlines()
-        self.assertEqual(tc[:2], [f"tree {TC_TREE}", f"parent {MAIN4_KANI}"])
-        self.assertFalse(any(line.startswith("parent ") for line in tc[2:]))
-        self.assertEqual(git("diff-tree", "-r", "--no-abbrev", MAIN4_KANI, TC_KANI).splitlines(),
-                         [f":100644 100644 {MAIN_TOOLCHAIN_BLOB} {PIN_TOOLCHAIN_BLOB} "
-                          "M\trust-toolchain.toml"])
-        self.assertEqual(git("rev-parse", f"{PIN}:rust-toolchain.toml").strip(),
-                         PIN_TOOLCHAIN_BLOB)
-        self.assertIn('channel = "nightly-2026-11-21"',
-                      git("cat-file", "-p", PIN_TOOLCHAIN_BLOB))
 
-    def test_m9_overlay(self):
-        """In this repository: M9's only parent is the census commit, its delta is
-        configs.json's, and against M8 it only appends to ub_census.rs."""
+    def test_c4_m10_overlays(self):
+        """In this repository: C4's only parent is the #752 head and it only deletes lines of
+        the three files of the kani::Arbitrary impls, none under slice/; M10's only parent is
+        C4, its delta is configs.json's and M9's (to ba127f03ae), and against M9 it differs only
+        by C4's change; M9 against M8 only appends to ub_census.rs."""
         def git(*args):
             return subprocess.run(["git", "-C", HERE, *args], capture_output=True, text=True)
-        if git("cat-file", "-e", M9).returncode or git("cat-file", "-e", M8).returncode:
-            self.skipTest("M8/M9 objects not in this repository")
+        if any(git("cat-file", "-e", c).returncode for c in (M8, M9, C4, M10)):
+            self.skipTest("M8/M9/C4/M10 objects not in this repository")
         std = self.configs["std"]
-        self.assertEqual(git("rev-parse", f"{M9}^@").stdout.split(), [std["census_commit"]])
-        self.assertEqual(git("rev-parse", f"{M9}^{{tree}}").stdout.strip(), M9_TREE)
-        self.assertEqual(git("diff", "--raw", "--no-abbrev", "--no-renames",
-                             std["census_commit"], M9).stdout.splitlines(), std["control_delta"])
+        self.assertEqual(std["census_commit"], C4)
+        self.assertEqual(git("rev-parse", f"{C4}^@").stdout.split(), [PR752_HEAD])
+        self.assertEqual(git("rev-parse", f"{C4}^{{tree}}").stdout.strip(), C4_TREE)
+        self.assertEqual(git("diff", "--name-only", PR752_HEAD, C4).stdout.split(), C4_FILES)
+        self.assertEqual(git("diff", "--numstat", PR752_HEAD, C4).stdout.splitlines(),
+                         ["0\t10\t" + C4_FILES[0], "0\t10\t" + C4_FILES[1],
+                          "0\t8\t" + C4_FILES[2]])
+        removed = [line[1:] for line in git("diff", "-U0", PR752_HEAD, C4).stdout.splitlines()
+                   if line.startswith("-") and not line.startswith("---")]
+        self.assertEqual(sum("Arbitrary for" in line for line in removed), 3)
+        self.assertEqual(git("rev-parse", f"{M10}^@").stdout.split(), [C4])
+        self.assertEqual(git("rev-parse", f"{M10}^{{tree}}").stdout.strip(), M10_TREE)
+        delta = git("diff", "--raw", "--no-abbrev", "--no-renames", C4, M10).stdout.splitlines()
+        self.assertEqual(delta, std["control_delta"])
+        self.assertEqual(git("diff", "--raw", "--no-abbrev", "--no-renames", PR752_HEAD,
+                             M9).stdout.splitlines(), delta)
+        self.assertEqual(git("diff", PR752_HEAD, C4).stdout, git("diff", M9, M10).stdout)
         self.assertEqual(git("diff", "--name-only", M8, M9).stdout.split(),
                          [std["control_file"]])
         old = git("show", f"{M8}:{std['control_file']}").stdout
-        new = git("show", f"{M9}:{std['control_file']}").stdout
+        new = git("show", f"{M10}:{std['control_file']}").stdout
         self.assertTrue(new.startswith(old))
         self.assertEqual(read_text(os.path.join(os.path.dirname(HERE), std["control_file"])), new)
-
 
 def layout_jobs_of(configs, rows, job_id):
     return [j for j in census.layout_jobs(configs, rows) if j["id"] == job_id][0]["harnesses"]

@@ -5,7 +5,7 @@ Usage: make_layout.py --u3 <U3 ub-census.csv> --n8 <N8 final/ub-census.csv> --ou
        make_layout.py ... --check <layout.tsv>   (exit 1 if the file differs from a fresh build)
 
 Each config's 255 harnesses of harnesses.tsv get a predicted time from the nearest earlier
-measurement on the same Std head ba127f03ae:
+measurement on the #752 head ba127f03ae (the census head C4 has the same SmallSort code):
 
   A4  the A of this head (baseline-a/a.tsv: Kani pin, no UB flag; all VERIFIED);
   V4  V2b of the N8 census (run 47650109015, 600 s);
