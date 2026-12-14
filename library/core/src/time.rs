@@ -2070,14 +2070,6 @@ pub mod duration_verify {
     use super::*;
     use crate::kani;
 
-    impl kani::Arbitrary for Duration {
-        fn any() -> Duration {
-            let secs = kani::any::<u64>();
-            let nanos = kani::any::<u32>();
-            Duration::new(secs, nanos)
-        }
-    }
-
     fn safe_duration() -> Duration {
         let secs = kani::any::<u64>();
         let nanos = kani::any::<u32>();
