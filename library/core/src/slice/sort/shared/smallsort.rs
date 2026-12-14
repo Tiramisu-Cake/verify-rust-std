@@ -1068,3 +1068,8 @@ pub(crate) const fn has_efficient_in_place_swap<T>() -> bool {
 #[cfg(kani)]
 #[unstable(feature = "kani", issue = "none")]
 mod verify;
+
+// UB-class census controls. Only the census overlay commit carries this module; it is never
+// part of the pr752 branch, and the census selects these roots by exact name.
+#[cfg(kani)]
+mod ub_census;
