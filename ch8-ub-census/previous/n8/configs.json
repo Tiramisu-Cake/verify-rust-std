@@ -1,0 +1,270 @@
+{
+  "schema": "ch8-ub-census-v1",
+  "proof_credit": "NONE",
+  "std": {
+    "repository": "Tiramisu-Cake/verify-rust-std",
+    "census_commit": "ba127f03ae0e850257ffa8f280a82c53b784b289",
+    "census_tree": "d86ab26b91860be1619448d8189dd031469f7d06",
+    "control_commit": "14ac8cfc3a8ad883e52508e7442e69181fd5d211",
+    "control_tree": "73816ff6ec1498d09d5f1ef12e1b125307d59a7b",
+    "control_delta": [
+      ":100644 100644 71d72d7cc12499faffbf8ba8e42876f6c6235271 8fabd8e02352cd73977f8fb28284aa70096392bb M\tlibrary/core/src/slice/sort/shared/smallsort.rs",
+      ":000000 100644 0000000000000000000000000000000000000000 be89758eb1b975b337b1be7cbab0325044f0ce80 A\tlibrary/core/src/slice/sort/shared/smallsort/ub_census.rs"
+    ],
+    "control_file": "library/core/src/slice/sort/shared/smallsort/ub_census.rs",
+    "harness_count": 255,
+    "harness_prefix": "slice::sort::shared::smallsort::",
+    "previous": {
+      "commit": "791b83df97499363218aac418cc6055f3856a812",
+      "tree": "ee5ae2e4d5d2166943cb3b50957faad7e2b4a7b6",
+      "harnesses_file": "previous/harnesses-791b83df97.tsv",
+      "harnesses_sha256": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
+      "harness_count": 247,
+      "summary_csv_sha256": "e70174164332052ac02f14609242587f2203fbcbb59298e88fd7f92bd6681710",
+      "summary_aggregate_sha256": "6d9cb22e0f2db9a98de98e9c9ce26be4beb2c58c3a5d9e2529afa131a57d8e15",
+      "summary_summaries_sha256": "9184912de9f101e2c9ddec3157f7b39688dc00dc80d9dc55ca95ace160671ac9",
+      "summary_label": "census on 791b83df97: runs 46909974898 (V0, V1, V2, controls, discovery), 46932516397 (U, U2) and retry 46949698771, final-with-a.sh at 813e810a6f",
+      "summary_runs": [
+        46909974898,
+        46932516397,
+        46949698771
+      ],
+      "line_map_note": "git diff -U0 791b83df97 ba127f03ae hunks as [old_start, old_count, new_start, new_count]; a line inside a hunk's old range changed, every other line moves by the offset of the hunks before it",
+      "line_map": {
+        "library/core/src/slice/sort/shared/smallsort.rs": [
+          [
+            621,
+            1,
+            621,
+            1
+          ],
+          [
+            636,
+            0,
+            637,
+            26
+          ],
+          [
+            658,
+            1,
+            684,
+            18
+          ]
+        ],
+        "library/core/src/slice/sort/shared/smallsort/verify.rs": [
+          [
+            28,
+            0,
+            29,
+            3
+          ],
+          [
+            43,
+            0,
+            47,
+            5
+          ],
+          [
+            79,
+            0,
+            88,
+            1
+          ]
+        ]
+      },
+      "control_commit": "0c101b2d3974ae57b4a3005d22c51a06b6ca09e8"
+    }
+  },
+  "kani": {
+    "pin": {
+      "label": "Kani 87c87010ed (organizer pin)",
+      "repo": "https://github.com/model-checking/kani.git",
+      "commit": "87c87010eda7797d7fa14033ca68bcbe17184a63",
+      "tree": "dc193aee93e8b6f2764ae49705337d62e5611540",
+      "use_std_toml": true
+    },
+    "v1": {
+      "label": "Kani main 8c6dba5935 with nightly-2026-11-21",
+      "repo": "https://github.com/Tiramisu-Cake/kani.git",
+      "branch": "ch8-ub-census/v1",
+      "commit": "4caf097d845ae8b859a18c4327b3694efd6f743a",
+      "tree": "082872b48f061601c75aa8576963ee563b2198dd",
+      "parents": [
+        "8c6dba5935e8b37a905145c57572d1b67489bae2"
+      ],
+      "use_std_toml": false
+    },
+    "u2": {
+      "label": "kani5196 head 1c6e63b1f7 with nightly-2026-11-21",
+      "repo": "https://github.com/Tiramisu-Cake/kani.git",
+      "branch": "ch8-ub-census/u2",
+      "commit": "b66a0ebef349d092f381c4f5a1048c6e3641e242",
+      "tree": "1a7ae86bee3fa4100b3e1d3c70611ee36d0f8d4a",
+      "parents": [
+        "1c6e63b1f786612b7302df6c94abe5248906de12"
+      ],
+      "use_std_toml": false
+    },
+    "v2b": {
+      "label": "Kani main 8c6dba5935 with nightly-2026-11-21 plus the reviewed kani5234 head 48bb291524 and kani5235 head 7669852f4d",
+      "repo": "https://github.com/Tiramisu-Cake/kani.git",
+      "branch": "ch8-ub-census/v2b-20261206",
+      "commit": "d712dc78802392b35eab554bb65feed046a9437d",
+      "tree": "5dd88b550f2ded4997afed0bd51f3b761784d5de",
+      "parents": [
+        "4caf097d845ae8b859a18c4327b3694efd6f743a",
+        "48bb291524c226ade850f8b39fa34c44ac742396",
+        "7669852f4d381ff5447f1bb26b8e564bb3ce5935"
+      ],
+      "use_std_toml": false
+    }
+  },
+  "configs": {
+    "U": {
+      "kani": "pin",
+      "flags": [
+        "-Z",
+        "uninit-checks"
+      ],
+      "ub_class": "uninit"
+    },
+    "V0": {
+      "kani": "pin",
+      "flags": [
+        "-Z",
+        "valid-value-checks"
+      ],
+      "ub_class": "validity"
+    },
+    "V1": {
+      "kani": "v1",
+      "flags": [
+        "-Z",
+        "valid-value-checks"
+      ],
+      "ub_class": "validity"
+    },
+    "V2b": {
+      "kani": "v2b",
+      "flags": [
+        "-Z",
+        "valid-value-checks"
+      ],
+      "ub_class": "validity",
+      "replaces": "V2"
+    },
+    "U2": {
+      "kani": "u2",
+      "flags": [
+        "-Z",
+        "uninit-checks"
+      ],
+      "ub_class": "uninit"
+    }
+  },
+  "census": {
+    "partitions": 4,
+    "assignment": "round-robin over harnesses.tsv order: partition = index mod 4 + 1",
+    "shards": 3,
+    "shard_assignment": "within a partition, by position in its harnesses.tsv order: shard = position mod shards + 1",
+    "jobs": 1,
+    "harness_timeout": "600s",
+    "rss_cap_kib": 13631488,
+    "runner_cap_budget_kib": 12582912,
+    "runner_cap_budget_single_kib": 13631488,
+    "runner_cap_budget_note": "ceiling on jobs x rss_cap_kib of one invocation (here or in run.census_retry.resources), of the runner's 15 GiB available: 12 GiB for --jobs >= 2 (several CBMC plus kani-driver and goto-instrument side by side), 13 GiB only for --jobs=1 (one CBMC at a time); the memguard floor of 1 GiB covers the rest. Attempt 1 died at 2 x 13 GiB",
+    "memguard_min_available_kib": 1048576,
+    "resources_note": "N8 head: every invocation runs one CBMC at a time (--jobs=1) with a 13 GiB cap on its process group, as the attempt 3 retry did; attempt 2 lost 95 rows to the 6 GiB cap and the memguard at --jobs=2",
+    "previous_runs_note": "the census of 791b83df97 ran in 46909974898 (all five configs, jobs 2, cap 13 GiB, no memguard), 46932516397 (U and U2, 4 x 2 shards, jobs 2, cap 6 GiB, memguard) and 46949698771 (retry of 95 rows, jobs 1, cap 13 GiB); its rows enter the N8 summary only through census.py carry, each marked with its Std commit"
+  },
+  "controls": {
+    "roots": {
+      "valid_pos": {
+        "harness": "slice::sort::shared::smallsort::ub_census::valid_char_stable_n09",
+        "class": "validity",
+        "mutant": false
+      },
+      "valid_mut": {
+        "harness": "slice::sort::shared::smallsort::ub_census::valid_char_stable_n09_corrupt",
+        "class": "validity",
+        "mutant": true
+      },
+      "uninit_pos": {
+        "harness": "slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04",
+        "class": "uninit",
+        "mutant": false
+      },
+      "uninit_mut": {
+        "harness": "slice::sort::shared::smallsort::ub_census::uninit_merge_scratch_u8_n04_unwritten",
+        "class": "uninit",
+        "mutant": true
+      }
+    },
+    "read_markers": {
+      "validity": "// ub-census-read: valid",
+      "uninit": "// ub-census-read: uninit"
+    },
+    "expected_checks": {
+      "validity": {
+        "class": "safety_check",
+        "description": "^Undefined Behavior: Invalid value of type "
+      },
+      "uninit": {
+        "class": "safety_check",
+        "description": "^Undefined Behavior: Reading from an uninitialized pointer of type "
+      }
+    },
+    "jobs": {
+      "v2b": [
+        {
+          "id": "v2b-off",
+          "flags": [],
+          "roots": [
+            "valid_pos",
+            "valid_mut"
+          ]
+        },
+        {
+          "id": "v2b-V2b",
+          "config": "V2b",
+          "roots": [
+            "valid_pos",
+            "valid_mut"
+          ]
+        }
+      ]
+    },
+    "reuse_note": "pin, v1 and u2 controls of run 46909974898 on overlay 0c101b2d39 are carried: same Kani, same ub_census.rs blob be89758eb1 and module line, and the control routes reach insert_tail only in Original mode, whose body is unchanged"
+  },
+  "pr_controls": {
+    "note": "negative controls of pr752 that touch insert_tail, compiled only with --cfg kani_smallsort_controls; run as a second invocation in the job that already built Kani for that config, on the exact census commit; not among the census harnesses and not counted",
+    "rustflags": "--cfg kani_smallsort_controls",
+    "harnesses": [
+      {
+        "harness": "slice::sort::shared::smallsort::verify::helper_contracts::rejects_insert_tail_equal_begin_u64",
+        "kind": "standard-harnesses",
+        "expected": {
+          "description": "^begin < tail && insert_tail_contract_len\\(begin, tail\\) > 1",
+          "file": "core/src/slice/sort/shared/smallsort.rs",
+          "lines": [
+            668,
+            704
+          ]
+        }
+      },
+      {
+        "harness": "slice::sort::shared::smallsort::verify::fallback_n8::n8_fallback_corrupt_low_bit",
+        "kind": "standard-harnesses",
+        "expected": {
+          "description": "^N8_FALLBACK_FULL_MULTIPLICITY$",
+          "file": "core/src/slice/sort/shared/smallsort/verify/fallback_n8.rs",
+          "lines": [
+            397,
+            397
+          ]
+        }
+      }
+    ],
+    "expected_note": "a control matches when it FAILED and every failed check has the expected description, in the expected file, on a line in the range (for insert_tail: from its safety requires through its signature, where Kani may place the replaced requires); the property class is not fixed"
+  }
+}

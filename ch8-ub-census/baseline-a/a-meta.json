@@ -1,0 +1,55 @@
+{
+  "counts": {
+    "VERIFIED": 255
+  },
+  "harnesses": 255,
+  "logs": [
+    {
+      "harnesses_in_log": 554,
+      "job_summary": [
+        554,
+        0,
+        554
+      ],
+      "log": "job-145889220303.txt",
+      "std_partition": "1"
+    },
+    {
+      "harnesses_in_log": 554,
+      "job_summary": [
+        554,
+        0,
+        554
+      ],
+      "log": "job-145889220226.txt",
+      "std_partition": "2"
+    },
+    {
+      "harnesses_in_log": 554,
+      "job_summary": [
+        554,
+        0,
+        554
+      ],
+      "log": "job-145889220266.txt",
+      "std_partition": "3"
+    },
+    {
+      "harnesses_in_log": 554,
+      "job_summary": [
+        554,
+        0,
+        554
+      ],
+      "log": "job-145889220234.txt",
+      "std_partition": "4"
+    }
+  ],
+  "per_std_partition": {
+    "2": 187,
+    "4": 68
+  },
+  "proof_credit": "NONE",
+  "schema": "ch8-ub-census-baseline-a-v1",
+  "source": "run 47588539110 (Std ba127f03ae, Kani pin 87c87010ed, no UB flag), Ubuntu jobs p1 145889220303, p2 145889220226, p3 145889220266, p4 145889220234"
+}
