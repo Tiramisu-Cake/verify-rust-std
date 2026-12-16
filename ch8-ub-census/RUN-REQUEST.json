@@ -1,11 +1,11 @@
 {
-  "attempt": 4,
-  "branch": "ci/ch8-ub-census-main4-20261214",
-  "go": true,
+  "attempt": 0,
+  "branch": "ci/ch8-ub-census-crash6-20261216",
+  "go": false,
   "inputs_sha256": {
-    "../.github/workflows/ch8-ub-census.yml": "6257689506907c7c95e550189b8a17f78ec3f3bd11ece7a7daf823bf669d86ac",
-    "cbmc_wrap.py": "b51ec03ed44d5cd4ae7e1ba796846a371001c601932ee6c094f8b89fea48e4d1",
-    "census.py": "0f95cbe804f1073edcd793e32a6c20da70ec5859e0ea92bb1fc2013b7cbf4dfa",
+    "../.github/workflows/ch8-ub-census.yml": "dc2532162315a7060b1c9f0d6bc75a1c46987a9b8db3a0a1a38cc4fbe98395ba",
+    "cbmc_wrap.py": "05f2afcd814c37b894de24d3cd2ccb294039afe273c6cafd9ba3aae72d293205",
+    "census.py": "1a6b38c2c4f363f19abef4f3e03a7e4a46fb4536a1da89db8cca9bb59666dc9f",
     "configs.json": "49d51ca484403814ddf5dce328b8dc5e9d6a08cc1eb924ed8570fe821e865f11",
     "harnesses.tsv": "b7c28233bd183505eda88ae0efadd2889e1eeaba98ec640844f06f43f135d7ff",
     "known-issues.json": "671d9f1c5b15f535ac1e2fecce29da6d496709a4c351d366d5efd151b4caae29",
@@ -14,26 +14,40 @@
     "previous/harnesses-791b83df97.tsv": "407c57479d14bda5a57caa78c5fa3e215b28535f0970941a743ea23decc18d0f",
     "run-invocation.sh": "f31e161ea5145619f38d1e92065d48a48b31e88103ca9dda21c688b2bdf28357"
   },
-  "note": "MAIN4 round 1: A4 (organizer flags only), V4 (-Z valid-value-checks) and U4 (-Z uninit-checks) on Kani main 43434091 on its own nightly-2026-11-23, Std C4 a7281981c5 (ba127f03ae without the three kani::Arbitrary impls that Kani main provides), all 255 harnesses each in the 27 jobs of layout-main4.tsv, 3600 s per harness; the main4 controls on overlay M10 5b4f1d881c; the pr752 controls on each config; the discover job builds main4 and lists the head before any other job starts. Nothing reused or carried. The trigger changes only go and attempt. proof_credit=NONE.",
+  "note": "CRASH6: diagnosis of the U4 row network::dispatch_safety_unstable_u8_n18_31_32, which ended in MAIN4 run 49395216960 (job U4-h09) with CBMC exit status 6, no signal and no results after 281.7 s. One job U4-d1 reruns it on Kani main 43434091 and Std C4 a7281981c5 with the census flags, --jobs=1, the 13 GiB shim cap and 3600 s, but --output-format=regular, so CBMC's messages stay in the log; the anchor dispatch_safety_stable_u8_n0_1_2_7_8 (same dispatch_safety_cases family, VERIFIED in U4, 163 s) runs in the same Kani call. Then the target's CBMC is replayed on its goto binary with the argv the shim recorded, minus --json-ui. Census, controls and discovery all come from run 49395216960; no aggregate. The trigger changes only go and attempt. proof_credit=NONE.",
   "proof_credit": "NONE",
-  "reuse": [],
-  "run": {
-    "census_configs": [
-      "A4",
-      "V4",
-      "U4"
-    ],
-    "controls": [
-      "main4"
-    ],
-    "discover": true,
-    "pr_controls": {
-      "configs": [
+  "reuse": [
+    {
+      "census_configs": [
         "A4",
         "V4",
         "U4"
-      ]
+      ],
+      "conclusion": "success",
+      "controls": [
+        "main4"
+      ],
+      "discover": true,
+      "head_branch": "ci/ch8-ub-census-main4-20261214",
+      "head_sha": "cbab1c3c36f938c26ced50d3a587b09fa2d4d29c",
+      "run_attempt": 1,
+      "run_id": 49395216960
     }
+  ],
+  "run": {
+    "census_configs": [],
+    "controls": [],
+    "crash_diag": {
+      "anchor": "slice::sort::shared::smallsort::verify::network::dispatch_safety_stable_u8_n0_1_2_7_8",
+      "base_invocation": "U4-h09",
+      "base_outcome": "CRASH",
+      "base_run_id": 49395216960,
+      "config": "U4",
+      "output_format": "regular",
+      "replay": true,
+      "target": "slice::sort::shared::smallsort::verify::network::dispatch_safety_unstable_u8_n18_31_32"
+    },
+    "discover": false
   },
   "schema": "ch8-ub-census-run-request-v2"
 }

@@ -6,7 +6,8 @@ Subcommands, all offline apart from reading local files:
   prepare   one census job: partition harnesses, Kani selection, argv for scripts/run-kani.sh;
             or one job of the census layout file (--layout-job), or one shard of an explicit
             harness subset (--subset-shard), or the pr752 negative controls compiled under
-            their cfg (--pr-controls)
+            their cfg (--pr-controls), or the crash diagnosis of one census row
+            (--crash-diag: the row and an anchor, Kani's regular output format)
   kani-env  Kani selection (env.sh, kani-version.toml) of the discovery for scripts/run-kani.sh
   control   one control job: the same for each OFF/ON invocation of the mutant roots
   stamp     prefix each stdin line with the epoch time (for phase durations)
@@ -16,6 +17,8 @@ Subcommands, all offline apart from reading local files:
   aggregate merge job outputs of this run and of reused earlier runs into one CSV and summary
   carry     complete an aggregate of the N8 head with the rows of the previous census for
             harnesses it did not rerun, each marked with its Std commit; compare the anchors
+  replay-argv  after a crash-diagnosis invocation (prepare --crash-diag): the CBMC argv the
+            shim recorded for its target, to rerun that CBMC on the same goto binary
 
 Diagnostic data only, proof_credit=NONE.
 """
@@ -282,16 +285,19 @@ def kani_selection(configs, kani_key, std_dir, out_dir):
     return {"KANI_TOML_FILE": toml, "KANI_REPO_URL": kani["repo"]}
 
 
-def kani_args(harnesses, flags, census, export_path, jobs=None):
+def kani_args(harnesses, flags, census, export_path, jobs=None, output_format="terse"):
     """The --kani-args tail. With WORKER_* unset, run-kani.sh runs
     `kani verify-std -Z unstable-options ./library $unstable_args --no-assert-contracts <tail>
     --cbmc-args --object-bits 12`, which equals the token order of its partition mode
-    (harnesses, --exact, jobs, terse, extra args) with the census additions at the end."""
+    (harnesses, --exact, jobs, terse, extra args) with the census additions at the end. Only
+    the crash diagnosis asks for the regular format, in which kani-driver prints every CBMC
+    message (terse prints none of them)."""
+    require(output_format in ("terse", "regular"), f"output format {output_format}")
     args = []
     for name in harnesses:
         args += ["--harness", name]
     jobs = census["jobs"] if jobs is None else jobs
-    args += ["--exact", f"--jobs={int(jobs)}", "--output-format=terse"]
+    args += ["--exact", f"--jobs={int(jobs)}", f"--output-format={output_format}"]
     args += list(flags)
     args += ["--harness-timeout", census["harness_timeout"]]
     args += ["-Z", "export-json", "--export-json", export_path, "--output-into-files"]
@@ -338,8 +344,11 @@ def cmd_prepare(args):
     os.makedirs(out_dir, exist_ok=True)
     require(sum(x is not None and x is not False for x in
                 (args.retry_shard, args.subset_shard, args.pr_controls or None,
-                 args.layout_job)) <= 1,
-            "--retry-shard, --subset-shard, --pr-controls and --layout-job exclude each other")
+                 args.layout_job, args.crash_diag or None)) <= 1,
+            "--retry-shard, --subset-shard, --pr-controls, --layout-job and --crash-diag "
+            "exclude each other")
+    if args.crash_diag:
+        return prepare_crash_diag(args, configs, rows, cfg, out_dir)
     if args.layout_job is not None:
         return prepare_layout(args, configs, rows, cfg, out_dir)
     if args.retry_shard is not None:
@@ -484,6 +493,45 @@ def prepare_subset(args, configs, rows, cfg, out_dir):
     write_invocation(out_dir, request, env)
     print(f"{job['id']}: {len(harnesses)} subset harnesses, Kani {cfg['kani']}, "
           f"jobs {census['jobs']}, RSS cap {census['rss_cap_kib']} KiB")
+    return 0
+
+
+def prepare_crash_diag(args, configs, rows, cfg, out_dir):
+    """The crash diagnosis of run.crash_diag: one invocation <config>-d1 with the target row
+    and its anchor (a row of the same family that the base run verified), the census
+    resources and flags, and Kani's regular output format, so the job log and the stamped log
+    keep every CBMC message. Each harness keeps its standard census partition; the CSV role is
+    target or anchor."""
+    request_file, diag = request_part(args, "crash_diag")
+    problems = check_crash_diag(diag, request_file, configs, {r["harness"] for r in rows})
+    require(not problems, "; ".join(problems))
+    require(diag["config"] == args.config, f"crash_diag is for {diag['config']}, "
+            f"not {args.config}")
+    census = configs["census"]
+    by_name = {r["harness"]: r for r in rows}
+    positions = census_positions(rows, census["partitions"])
+    names = [diag["target"], diag["anchor"]]
+    harnesses = [{"harness": n, "kind": by_name[n]["kind"], "partition": positions[n][0],
+                  "role": role} for n, role in zip(names, ("target", "anchor"))]
+    env = kani_selection(configs, cfg["kani"], args.std, out_dir)
+    invocation = crash_diag_id(diag)
+    request = {
+        "schema": "ch8-ub-census-request-v2", "proof_credit": "NONE", "kind": "census",
+        "config": args.config, "invocation": invocation,
+        "partition": None, "partitions": census["partitions"], "shard": 1, "shards": 1,
+        "crash_diag": {k: diag[k] for k in CRASH_DIAG_KEYS},
+        "kani_key": cfg["kani"], "kani": configs["kani"][cfg["kani"]], "flags": cfg["flags"],
+        "std_commit": configs["std"]["census_commit"], "std_tree": configs["std"]["census_tree"],
+        "harnesses": harnesses, "harness_timeout": census["harness_timeout"],
+        **resources(census),
+        "kani_args": kani_args(names, cfg["flags"], census, os.path.join(out_dir, "export.json"),
+                               output_format=diag["output_format"]),
+    }
+    write_invocation(out_dir, request, env)
+    print(f"{invocation}: crash diagnosis of {diag['target']} (base run {diag['base_run_id']} "
+          f"{diag['base_invocation']}) with anchor {diag['anchor']}, Kani {cfg['kani']}, "
+          f"--output-format={diag['output_format']}, jobs {census['jobs']}, "
+          f"RSS cap {census['rss_cap_kib']} KiB")
     return 0
 
 
@@ -737,6 +785,62 @@ def check_pr_controls(prc, run, configs):
     return []
 
 
+CRASH_DIAG_KEYS = ("config", "base_run_id", "base_invocation", "base_outcome", "target",
+                   "anchor", "output_format", "replay")
+
+
+def crash_diag_id(diag):
+    return f"{diag['config']}-d1"
+
+
+def check_crash_diag(diag, request, configs, names):
+    """`run.crash_diag`: rerun one census row of a reused run that ended without results (CBMC
+    exit status other than a cap or timeout), together with one anchor row, so that Kani's
+    regular output keeps CBMC's messages; optionally replay the target's CBMC on its goto
+    binary. A diagnosis run runs nothing else: no census, control, discovery, subset, retry or
+    pr752 job, and no aggregate; every census config, control and the discovery stay with the
+    reused runs."""
+    if not isinstance(diag, dict):
+        return ["crash_diag must be an object"]
+    problems = [f"crash_diag: {key} missing" for key in CRASH_DIAG_KEYS if key not in diag]
+    extra = sorted(set(diag) - set(CRASH_DIAG_KEYS))
+    if extra:
+        problems.append(f"crash_diag: unknown keys {extra}")
+    if problems:
+        return problems
+    if diag["config"] not in configs["configs"]:
+        problems.append(f"crash_diag: unknown config {diag['config']}")
+    base = [e for e in request.get("reuse") or [] if e.get("run_id") == diag["base_run_id"]]
+    if len(base) != 1:
+        problems.append(f"crash_diag: base_run_id {diag['base_run_id']!r} is not a reused run")
+    elif diag["config"] not in base[0].get("census_configs", []):
+        problems.append(f"crash_diag: {diag['config']} is not a census config of the base run")
+    if not re.fullmatch(re.escape(str(diag["config"])) + r"-[a-z][0-9]+",
+                        str(diag["base_invocation"])):
+        problems.append(f"crash_diag: base_invocation {diag['base_invocation']!r} is not a "
+                        f"{diag['config']} job id")
+    if diag["base_outcome"] != "CRASH":
+        problems.append("crash_diag: base_outcome must be CRASH")
+    for key in ("target", "anchor"):
+        if diag[key] not in names:
+            problems.append(f"crash_diag: {key} {diag[key]!r} is not in harnesses.tsv")
+    if diag["target"] == diag["anchor"]:
+        problems.append("crash_diag: target and anchor must differ")
+    if diag["output_format"] != "regular":
+        problems.append("crash_diag: output_format must be regular (terse drops CBMC's "
+                        "messages)")
+    if not isinstance(diag["replay"], bool):
+        problems.append("crash_diag: replay must be true or false")
+    run = request.get("run") or {}
+    if run.get("census_configs") or run.get("controls") or run.get("discover") is not False:
+        problems.append("crash_diag: a diagnosis run must not run census configs, controls or "
+                        "the discovery (census_configs [], controls [], discover false)")
+    for key in ("census_subset", "census_retry", "pr_controls"):
+        if run.get(key) is not None:
+            problems.append(f"crash_diag: a diagnosis run has no {key}")
+    return problems
+
+
 def check_selection(request, configs, names=None):
     """`run` names what this run executes and `reuse` the earlier runs whose artifacts the
     aggregate takes. Both are required and explicit (a missing field runs nothing); together
@@ -813,6 +917,10 @@ def check_selection(request, configs, names=None):
             if names is None:
                 names = {r["harness"] for r in load_harnesses()}
             problems += check_retry(run["census_retry"], request, configs, names)
+    if run.get("crash_diag") is not None:
+        if names is None:
+            names = {r["harness"] for r in load_harnesses()}
+        problems += check_crash_diag(run["crash_diag"], request, configs, names)
     return problems
 
 
@@ -840,6 +948,8 @@ def gate_outputs(request, configs, rows):
             "controls": json.dumps(controls, separators=(",", ":")),
             "controls_count": str(len(controls)),
             "discover": "true" if run["discover"] else "false",
+            "crash_diag": "true" if run.get("crash_diag") else "false",
+            "crash_diag_config": (run.get("crash_diag") or {}).get("config", ""),
             "reuse_runs": json.dumps([e["run_id"] for e in request["reuse"]])}
 
 
@@ -873,6 +983,7 @@ def cmd_gate(args):
                       "problems": problems, "census_jobs": outputs.get("census_count"),
                       "controls": outputs.get("controls"), "discover": outputs.get("discover"),
                       "pr_control_hosts": outputs.get("pr_control_hosts"),
+                      "crash_diag": outputs.get("crash_diag"),
                       "reuse_runs": outputs.get("reuse_runs")}, sort_keys=True))
     if problems:
         return 1
@@ -2816,6 +2927,74 @@ def render_carry(rows, summaries, meta, anchors, changed, configs):
     return "\n".join(lines) + "\n"
 
 
+def cmd_replay_argv(args):
+    """The CBMC call of the crash-diagnosis target, as the shim recorded it in cbmc-rss.jsonl:
+    its goto binary and argv, and how that CBMC ended under Kani. The replay drops only
+    --json-ui (CBMC then prints plain text) and is worth running only when the CBMC under Kani
+    ended on its own: not killed by the census cap, the memguard or the harness timeout (no end
+    record). Writes --json-out; exits 0 also when no replay is due."""
+    out_dir = os.path.abspath(args.out)
+    request = load_json(os.path.join(out_dir, "request.json"))
+    diag = request.get("crash_diag")
+    require(isinstance(diag, dict), "request.json is not a crash diagnosis")
+    target = diag["target"]
+    mapping = metadata_map(args.metadata_root)
+    starts, ends, guarded = [], [], False
+    for path in (os.path.join(out_dir, "cbmc-rss.jsonl"), os.path.join(out_dir,
+                                                                       "memguard.jsonl")):
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not rec.get("goto") or mapping.get(goto_key(rec["goto"])) != target:
+                    continue
+                if rec.get("event") == "start":
+                    starts.append(rec)
+                elif rec.get("event") == "end":
+                    ends.append(rec)
+                elif rec.get("event") == "memguard_kill":
+                    guarded = True
+    result = {"target": target, "goto": None, "argv": None, "kani_cbmc": None,
+              "replay": False, "reason": ""}
+    if len(starts) != 1:
+        result["reason"] = f"{len(starts)} CBMC start records for the target"
+    elif "argv" not in starts[0]:
+        result["reason"] = "the shim recorded no argv"
+    else:
+        argv = list(starts[0]["argv"])
+        result["goto"] = starts[0]["goto"]
+        end = ends[0] if len(ends) == 1 else None
+        result["kani_cbmc"] = None if end is None else {
+            k: end.get(k) for k in ("exit", "signal", "capped", "wall_s", "maxrss_kib",
+                                    "vmpeak_kib")}
+        if argv.count("--json-ui") != 1 or argv[-1] != "--json-ui":
+            result["reason"] = "argv does not end with one --json-ui"
+        elif argv.count(starts[0]["goto"]) != 1:
+            result["reason"] = "the goto binary is not exactly once in argv"
+        else:
+            result["argv"] = argv[:-1]
+            if not diag.get("replay"):
+                result["reason"] = "run.crash_diag.replay is false"
+            elif end is None:
+                result["reason"] = "no end record: the harness timeout killed CBMC"
+            elif guarded:
+                result["reason"] = "the memguard killed CBMC"
+            elif end.get("capped"):
+                result["reason"] = "the census RSS cap killed CBMC"
+            else:
+                result["replay"] = True
+                result["reason"] = (f"CBMC under Kani ended on its own with exit "
+                                    f"{end.get('exit')}")
+    write_json(args.json_out, result)
+    print(json.dumps({k: result[k] for k in ("target", "goto", "replay", "reason")},
+                     sort_keys=True))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2831,8 +3010,10 @@ def main(argv=None):
                    help="prepare <config>-prc, the pr752 controls of configs.json under their cfg")
     p.add_argument("--layout-job", default=None,
                    help="prepare census job <id> of the census layout file of configs.json")
+    p.add_argument("--crash-diag", action="store_true",
+                   help="prepare <config>-d1, the crash diagnosis of --request's run.crash_diag")
     p.add_argument("--request", default="", help="RUN-REQUEST.json, for --retry-shard, "
-                   "--subset-shard and --pr-controls")
+                   "--subset-shard, --pr-controls and --crash-diag")
     p.add_argument("--std", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_prepare)
@@ -2895,6 +3076,11 @@ def main(argv=None):
                    "this-run.json): anchor exports of this run")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_carry)
+    p = sub.add_parser("replay-argv")
+    p.add_argument("--out", required=True, help="the crash-diagnosis invocation dir")
+    p.add_argument("--metadata-root", default="")
+    p.add_argument("--json-out", required=True)
+    p.set_defaults(func=cmd_replay_argv)
     args = parser.parse_args(argv)
     try:
         return args.func(args)

@@ -22,8 +22,10 @@ import census  # noqa: E402
 
 PIN = "87c87010eda7797d7fa14033ca68bcbe17184a63"
 
-# The committed configs.json and RUN-REQUEST.json name the MAIN4 run (A4, V4 and U4 on Kani
-# main, each on all 255 in the jobs of layout-main4.tsv). The mechanism tests below (subset,
+# The committed configs.json names the MAIN4 census (A4, V4 and U4 on Kani main, each on all
+# 255 in the jobs of layout-main4.tsv); the committed RUN-REQUEST.json is the CRASH6 diagnosis
+# run on top of it (Crash6Tests), and the reviewed MAIN4 request of 9a9c9fd344 is kept byte for
+# byte in previous/main4/RUN-REQUEST.json for Main4Tests. The mechanism tests below (subset,
 # retry, reuse, carry, pr752 controls for several configs, validity controls) were written
 # against the N8 configs, which exercise every code path of census.py without a layout; they
 # run against byte copies of the N8 files of W8d c17e9209c9 in previous/n8/. Main4Tests checks
@@ -1756,7 +1758,8 @@ class WorkflowSelectionTests(unittest.TestCase):
         jobs = wf["jobs"]
         self.assertEqual(set(jobs["gate"]["outputs"]), {"census_matrix", "census_count",
                                                        "controls", "controls_count",
-                                                       "discover"})
+                                                       "discover", "crash_diag",
+                                                       "crash_diag_config"})
         self.assertIn("--github-output", jobs["gate"]["steps"][-1]["run"])
         self.assertEqual(jobs["discover"]["if"], "needs.gate.outputs.discover == 'true'")
         # Census and control jobs wait for the discover job (build of the census Kani and the
@@ -1780,6 +1783,8 @@ class WorkflowSelectionTests(unittest.TestCase):
         self.assertEqual(census_steps["Upload results"]["with"]["name"],
                          "ub-census-${{ matrix.id }}")
         agg = jobs["aggregate"]
+        self.assertEqual(agg["if"], "always() && needs.gate.result == 'success' && "
+                                    "needs.gate.outputs.crash_diag != 'true'")
         self.assertEqual(agg["permissions"], {"contents": "read", "actions": "read"})
         steps = {st["name"]: st for st in agg["steps"]}
         self.assertIn("gh run download", steps["Download results of the reused runs"]["run"])
@@ -2615,6 +2620,13 @@ MAIN4_TREE = "b180a1866fc81d76c921096217375e8e11494bcc"
 MAIN4_PARENT = "5cc279ed661517b473331148347c7c8c72523c9e"
 MAIN_TOOLCHAIN_BLOB = "864a9691aa2c3f1a51f652bc52c388cdad51edb6"
 MAIN4_BRANCH = "ci/ch8-ub-census-main4-20261214"
+# The reviewed MAIN4 prep request of 9a9c9fd344 (go false, attempt 3); run 49395216960 ran its
+# trigger cbab1c3c36 (go true, attempt 4).
+MAIN4_REQUEST = os.path.join(HERE, "previous", "main4", "RUN-REQUEST.json")
+MAIN4_PREP = "9a9c9fd3445e4f65132734728b9267425e2f8a3c"
+MAIN4_REQUEST_SHA256 = "f0535ae377b2056ef125579a1e1b8878fed81eb1438b4d996ca6fd9a8e321083"
+# Files the CRASH6 prep changed after MAIN4: their MAIN4 digests are checked against git.
+CRASH6_CHANGED = ("census.py", "cbmc_wrap.py", census.WORKFLOW)
 M8 = "14ac8cfc3a8ad883e52508e7442e69181fd5d211"
 M9 = "7af9e6891f4abdccab4888710231eb5033934535"
 # The census head C4: the #752 head ba127f03ae without the three kani::Arbitrary impls that
@@ -2677,7 +2689,7 @@ class Main4Tests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.std = fake_std(os.path.join(self.tmp, "head"))
         self.configs, self.rows = census.load_configs(), census.load_harnesses()
-        self.request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        self.request = census.load_json(MAIN4_REQUEST)
         self.key = self.configs["configs"]["A4"]["kani"]
         self.assertIn(self.key, KANIS)
         self.commit, self.repo = KANIS[self.key]
@@ -2759,7 +2771,14 @@ class Main4Tests(unittest.TestCase):
 
     def test_committed_request(self):
         req = self.request
+        self.assertEqual(census.file_sha256(MAIN4_REQUEST), MAIN4_REQUEST_SHA256)
         for name, digest in req["inputs_sha256"].items():
+            if name in CRASH6_CHANGED:
+                path = os.path.normpath(os.path.join("ch8-ub-census", name))
+                blob = subprocess.run(["git", "-C", HERE, "show", f"{MAIN4_PREP}:{path}"],
+                                      capture_output=True, check=True).stdout
+                self.assertEqual(hashlib.sha256(blob).hexdigest(), digest, name)
+                continue
             self.assertEqual(census.file_sha256(os.path.join(HERE, name)), digest, name)
         self.assertEqual(set(req["inputs_sha256"]),
                          {"configs.json", "harnesses.tsv", "known-issues.json", "census.py",
@@ -2773,9 +2792,6 @@ class Main4Tests(unittest.TestCase):
                                       "pr_controls": {"configs": ["A4", "V4", "U4"]}})
         self.assertEqual(census.check_selection(req, self.configs), [])
         wf = self.workflow()
-        on = wf.get("on", wf.get(True))
-        self.assertEqual(on["push"], {"branches": [MAIN4_BRANCH],
-                                      "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
         self.assertEqual(wf["env"], {"STD_CENSUS_SHA": self.configs["std"]["census_commit"],
                                      "STD_CONTROL_SHA": M10})
 
@@ -2865,7 +2881,10 @@ class Main4Tests(unittest.TestCase):
     def test_gate_selects_the_main4_jobs(self):
         root = os.path.join(self.tmp, "repo")
         tmp = copy_gate_tree(root)
-        req = dict(self.request, go=True, attempt=1)
+        # The MAIN4 selection with this checkout's digests (CRASH6 changed three inputs).
+        req = dict(self.request, go=True, attempt=1, inputs_sha256={
+            name: census.file_sha256(os.path.join(HERE, name))
+            for name in self.request["inputs_sha256"]})
         census.write_json(os.path.join(tmp, "RUN-REQUEST.json"), req)
         old = census.HERE
         census.HERE = tmp
@@ -2928,7 +2947,10 @@ class Main4Tests(unittest.TestCase):
         base = os.path.join(self.tmp, "runner")
         os.makedirs(base)
         os.symlink(self.std, os.path.join(base, "head"))
-        os.symlink(os.path.dirname(HERE), os.path.join(base, "ctl"))
+        # The census branch as the MAIN4 run checked it out: its request names the pr752
+        # controls (the committed request is the CRASH6 diagnosis).
+        ctl = copy_gate_tree(os.path.join(base, "ctl"))
+        census.write_json(os.path.join(ctl, "RUN-REQUEST.json"), self.request)
         layout = {"file": "layout-main4.tsv",
                   "sha256": census.file_sha256(os.path.join(HERE, "layout-main4.tsv"))}
         for inv in ("U4-h01", "U4-h17", "A4-l2", "V4-l3"):
@@ -3219,13 +3241,307 @@ class Main4Tests(unittest.TestCase):
         self.assertTrue(new.startswith(old))
         self.assertEqual(read_text(os.path.join(os.path.dirname(HERE), std["control_file"])), new)
 
+
+CRASH6_BRANCH = "ci/ch8-ub-census-crash6-20261216"
+CRASH6_BASE_RUN = 49395216960
+CRASH6_BASE_HEAD = "cbab1c3c36f938c26ced50d3a587b09fa2d4d29c"
+NET = "slice::sort::shared::smallsort::verify::network::"
+CRASH6_TARGET = NET + "dispatch_safety_unstable_u8_n18_31_32"
+CRASH6_ANCHOR = NET + "dispatch_safety_stable_u8_n0_1_2_7_8"
+
+
+class Crash6Tests(unittest.TestCase):
+    """The committed CRASH6 request: one diagnosis job U4-d1 (the CRASH row of MAIN4 run
+    49395216960 and an anchor of its family, regular output, replay of the target's CBMC);
+    census, controls and discovery reused from that run; no aggregate."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.std = fake_std(os.path.join(self.tmp, "head"))
+        self.configs, self.rows = census.load_configs(), census.load_harnesses()
+        self.names = {r["harness"] for r in self.rows}
+        self.request = census.load_json(os.path.join(HERE, "RUN-REQUEST.json"))
+        self.request_path = os.path.join(self.tmp, "request.json")
+        census.write_json(self.request_path, self.request)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def workflow(self):
+        import yaml
+        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows",
+                               "ch8-ub-census.yml")) as handle:
+            return yaml.safe_load(handle)
+
+    def test_committed_request(self):
+        req = self.request
+        for name, digest in req["inputs_sha256"].items():
+            self.assertEqual(census.file_sha256(os.path.join(HERE, name)), digest, name)
+        self.assertEqual(set(req["inputs_sha256"]), set(census.load_json(MAIN4_REQUEST)
+                                                        ["inputs_sha256"]))
+        self.assertEqual((req["branch"], req["go"], req["attempt"], req["proof_credit"]),
+                         (CRASH6_BRANCH, False, 0, "NONE"))
+        self.assertEqual(req["reuse"], [{
+            "run_id": CRASH6_BASE_RUN, "head_sha": CRASH6_BASE_HEAD,
+            "head_branch": MAIN4_BRANCH, "conclusion": "success", "run_attempt": 1,
+            "census_configs": ["A4", "V4", "U4"], "controls": ["main4"], "discover": True}])
+        self.assertEqual(req["run"], {
+            "census_configs": [], "controls": [], "discover": False,
+            "crash_diag": {"config": "U4", "base_run_id": CRASH6_BASE_RUN,
+                           "base_invocation": "U4-h09", "base_outcome": "CRASH",
+                           "target": CRASH6_TARGET, "anchor": CRASH6_ANCHOR,
+                           "output_format": "regular", "replay": True}})
+        self.assertEqual(census.check_selection(req, self.configs), [])
+        # Target and anchor: the same dispatch_safety_cases family of network.rs.
+        by_name = {r["harness"]: r for r in self.rows}
+        self.assertEqual(by_name[CRASH6_TARGET]["kind"], by_name[CRASH6_ANCHOR]["kind"])
+        wf = self.workflow()
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["push"], {"branches": [CRASH6_BRANCH],
+                                      "paths": ["ch8-ub-census/RUN-REQUEST.json"]})
+        self.assertEqual(wf["env"]["STD_CENSUS_SHA"], C4)
+
+    def test_gate_selects_only_the_diagnosis(self):
+        root = os.path.join(self.tmp, "repo")
+        tmp = copy_gate_tree(root)
+        census.write_json(os.path.join(tmp, "RUN-REQUEST.json"),
+                          dict(self.request, go=True, attempt=2))
+        old = census.HERE
+        census.HERE = tmp
+        try:
+            gh_out = os.path.join(self.tmp, "gh-output")
+            self.assertEqual(census.main(["gate", "--ref", "refs/heads/" + CRASH6_BRANCH,
+                                          "--github-output", gh_out]), 0)
+            outputs = dict(line.split("=", 1) for line in read_text(gh_out).splitlines())
+            self.assertEqual(
+                {k: outputs[k] for k in ("census_matrix", "census_count", "controls",
+                                         "controls_count", "discover", "crash_diag",
+                                         "crash_diag_config", "reuse_runs")},
+                {"census_matrix": '{"include":[]}', "census_count": "0", "controls": "[]",
+                 "controls_count": "0", "discover": "false", "crash_diag": "true",
+                 "crash_diag_config": "U4", "reuse_runs": f"[{CRASH6_BASE_RUN}]"})
+            self.assertEqual(census.main(["gate", "--ref", "refs/heads/" + MAIN4_BRANCH]), 1)
+            census.write_json(os.path.join(tmp, "RUN-REQUEST.json"), self.request)
+            self.assertEqual(census.main(["gate", "--ref", "refs/heads/" + CRASH6_BRANCH]), 1)
+        finally:
+            census.HERE = old
+        # Without crash_diag the outputs say so.
+        main4 = census.gate_outputs(census.load_json(MAIN4_REQUEST), self.configs, self.rows)
+        self.assertEqual((main4["crash_diag"], main4["crash_diag_config"]), ("false", ""))
+
+    def test_crash_diag_checks(self):
+        good = self.request
+
+        def problems(diag=None, run=None, reuse=None):
+            req = json.loads(json.dumps(good))
+            if diag is not None:
+                req["run"]["crash_diag"] = dict(req["run"]["crash_diag"], **diag)
+            if run is not None:
+                req["run"].update(run)
+            if reuse is not None:
+                req["reuse"] = reuse
+            return census.check_crash_diag(req["run"]["crash_diag"], req, self.configs,
+                                           self.names)
+        self.assertEqual(problems(), [])
+        self.assertEqual(census.check_crash_diag([], good, self.configs, self.names),
+                         ["crash_diag must be an object"])
+        req = json.loads(json.dumps(good))
+        del req["run"]["crash_diag"]["anchor"]
+        self.assertEqual(census.check_crash_diag(req["run"]["crash_diag"], req, self.configs,
+                                                 self.names), ["crash_diag: anchor missing"])
+        cases = [
+            (dict(diag={"extra": 1}), "unknown keys ['extra']"),
+            (dict(diag={"config": "U3"}), "unknown config U3"),
+            (dict(diag={"base_run_id": 1}), "base_run_id 1 is not a reused run"),
+            (dict(reuse=[dict(good["reuse"][0], census_configs=["A4", "V4"])]),
+             "U4 is not a census config of the base run"),
+            (dict(diag={"base_invocation": "V4-h09"}), "is not a U4 job id"),
+            (dict(diag={"base_outcome": "OOM"}), "base_outcome must be CRASH"),
+            (dict(diag={"target": NET + "nope"}), "target"),
+            (dict(diag={"anchor": CRASH6_TARGET}), "target and anchor must differ"),
+            (dict(diag={"output_format": "terse"}), "output_format must be regular"),
+            (dict(diag={"replay": "yes"}), "replay must be true or false"),
+            (dict(run={"census_configs": ["U4"]}), "must not run census configs"),
+            (dict(run={"controls": ["main4"]}), "must not run census configs"),
+            (dict(run={"discover": True}), "must not run census configs"),
+            (dict(run={"census_retry": {}}), "has no census_retry"),
+            (dict(run={"pr_controls": {"configs": ["U4"]}}), "has no pr_controls"),
+        ]
+        for kwargs, needle in cases:
+            found = problems(**kwargs)
+            self.assertTrue(any(needle in p for p in found), (needle, found))
+        # check_selection reports them too.
+        req = json.loads(json.dumps(good))
+        req["run"]["crash_diag"]["output_format"] = "terse"
+        self.assertTrue(any("output_format" in p for p in
+                            census.check_selection(req, self.configs)))
+
+    def test_prepare_crash_diag(self):
+        out = os.path.join(self.tmp, "U4-d1")
+        self.assertEqual(census.main(["prepare", "--config", "U4", "--crash-diag", "--request",
+                                      self.request_path, "--std", self.std, "--out", out]), 0)
+        req = census.load_json(os.path.join(out, "request.json"))
+        positions = census.census_positions(self.rows, self.configs["census"]["partitions"])
+        self.assertEqual((req["invocation"], req["config"], req["kind"], req["flags"],
+                          req["jobs"], req["rss_cap_kib"], req["memguard_min_available_kib"],
+                          req["harness_timeout"]),
+                         ("U4-d1", "U4", "census", ["-Z", "uninit-checks"], 1, 13631488,
+                          1048576, "3600s"))
+        self.assertEqual(req["harnesses"], [
+            {"harness": CRASH6_TARGET, "kind": "standard-harnesses",
+             "partition": positions[CRASH6_TARGET][0], "role": "target"},
+            {"harness": CRASH6_ANCHOR, "kind": "standard-harnesses",
+             "partition": positions[CRASH6_ANCHOR][0], "role": "anchor"}])
+        self.assertEqual(req["crash_diag"], self.request["run"]["crash_diag"])
+        self.assertEqual(req["kani"]["commit"], MAIN4_KANI)
+        self.assertEqual(req["std_commit"], C4)
+        # The census argv of U4-h09 with one change: the output format.
+        h09 = census.kani_args([CRASH6_TARGET, CRASH6_ANCHOR], ["-Z", "uninit-checks"],
+                               self.configs["census"], os.path.join(out, "export.json"))
+        self.assertEqual([a.replace("terse", "regular") for a in h09], req["kani_args"])
+        self.assertIn("--output-format=regular", req["kani_args"])
+        self.assertNotIn("--output-format=terse", req["kani_args"])
+        self.assertIn("--jobs=1", req["kani_args"])
+        with open(os.path.join(out, "kani-args.txt")) as handle:
+            self.assertEqual(handle.read().splitlines(), req["kani_args"])
+        # Only for the diagnosis config, and exclusive with the other modes.
+        self.assertEqual(census.main(["prepare", "--config", "V4", "--crash-diag", "--request",
+                                      self.request_path, "--std", self.std, "--out", out]), 2)
+        self.assertEqual(census.main(["prepare", "--config", "U4", "--crash-diag",
+                                      "--layout-job", "U4-h09", "--request", self.request_path,
+                                      "--std", self.std, "--out", out]), 2)
+        with self.assertRaises(census.CensusError):
+            census.kani_args([CRASH6_TARGET], [], self.configs["census"], "x", output_format="old")
+
+    def write_shim_log(self, out, records):
+        with open(os.path.join(out, "cbmc-rss.jsonl"), "w") as handle:
+            for rec in records:
+                handle.write(json.dumps(rec) + "\n")
+
+    def test_replay_argv(self):
+        out = os.path.join(self.tmp, "U4-d1")
+        self.assertEqual(census.main(["prepare", "--config", "U4", "--crash-diag", "--request",
+                                      self.request_path, "--std", self.std, "--out", out]), 0)
+        meta_root = os.path.join(self.tmp, "target")
+        goto_t, goto_a = "/w/out/core-1_target.out", "/w/out/core-1_anchor.out"
+        write(os.path.join(meta_root, "core.kani-metadata.json"), json.dumps({
+            "proof_harnesses": [{"pretty_name": CRASH6_TARGET, "goto_file": goto_t},
+                                {"pretty_name": CRASH6_ANCHOR, "goto_file": goto_a}]}))
+        flags = ["--no-malloc-may-fail", "--unwind", "65", "--sat-solver", "cadical",
+                 "--slice-formula", "--object-bits", "12"]
+        argv_t = flags + [goto_t, "--verbosity", "9", "--json-ui"]
+
+        def start(goto, argv):
+            return {"event": "start", "goto": goto, "argv": argv, "argc": len(argv),
+                    "real": "/usr/bin/cbmc"}
+
+        def end(goto, **kw):
+            return dict({"event": "end", "goto": goto, "exit": 6, "capped": False,
+                         "wall_s": 281.7, "maxrss_kib": 12023916, "vmpeak_kib": 13000000}, **kw)
+
+        def replay(records, guard=None):
+            self.write_shim_log(out, records)
+            guard_path = os.path.join(out, "memguard.jsonl")
+            if guard:
+                write(guard_path, "".join(json.dumps(g) + "\n" for g in guard))
+            elif os.path.exists(guard_path):
+                os.remove(guard_path)
+            path = os.path.join(self.tmp, "replay.json")
+            self.assertEqual(census.main(["replay-argv", "--out", out, "--metadata-root",
+                                          meta_root, "--json-out", path]), 0)
+            return census.load_json(path)
+        anchor = [start(goto_a, flags + [goto_a, "--verbosity", "9", "--json-ui"]),
+                  end(goto_a, exit=0)]
+        got = replay([start(goto_t, argv_t)] + anchor + [end(goto_t)])
+        self.assertEqual((got["replay"], got["goto"], got["argv"]),
+                         (True, goto_t, argv_t[:-1]))
+        self.assertEqual(got["kani_cbmc"], {"exit": 6, "signal": None, "capped": False,
+                                            "wall_s": 281.7, "maxrss_kib": 12023916,
+                                            "vmpeak_kib": 13000000})
+        self.assertIn("ended on its own with exit 6", got["reason"])
+        # No replay after the cap, the memguard, the harness timeout (no end record), without
+        # an argv, or with replay false.
+        self.assertIn("RSS cap", replay([start(goto_t, argv_t),
+                                         end(goto_t, exit=137, capped=True)])["reason"])
+        self.assertIn("memguard", replay([start(goto_t, argv_t), end(goto_t, exit=137)],
+                                         guard=[{"event": "memguard_kill",
+                                                 "goto": goto_t}])["reason"])
+        got = replay([start(goto_t, argv_t)])
+        self.assertEqual((got["replay"], got["argv"]), (False, argv_t[:-1]))
+        self.assertIn("harness timeout", got["reason"])
+        no_argv = {k: v for k, v in start(goto_t, argv_t).items() if k != "argv"}
+        self.assertIn("no argv", replay([no_argv, end(goto_t)])["reason"])
+        self.assertIn("0 CBMC start records", replay(anchor)["reason"])
+        self.assertIn("one --json-ui", replay([start(goto_t, argv_t[:-1]),
+                                               end(goto_t)])["reason"])
+        req = census.load_json(os.path.join(out, "request.json"))
+        req["crash_diag"]["replay"] = False
+        census.write_json(os.path.join(out, "request.json"), req)
+        got = replay([start(goto_t, argv_t), end(goto_t)])
+        self.assertEqual((got["replay"], got["reason"]),
+                         (False, "run.crash_diag.replay is false"))
+
+    def test_shim_records_argv_and_vmpeak(self):
+        real, shim = os.path.join(self.tmp, "real"), os.path.join(self.tmp, "shim")
+        write(os.path.join(real, "cbmc"), FAKE_CBMC, 0o755)
+        os.makedirs(shim)
+        shutil.copy(os.path.join(HERE, "cbmc_wrap.py"), os.path.join(shim, "cbmc"))
+        os.chmod(os.path.join(shim, "cbmc"), 0o755)
+        log = os.path.join(self.tmp, "rss.jsonl")
+        argv = ["--flag", "/w/core-1_h.out", "--verbosity", "9", "--json-ui"]
+        proc = subprocess.run(["cbmc", *argv], capture_output=True, text=True, env=dict(
+            os.environ, PATH=f"{shim}:{real}:/usr/bin:/bin", CENSUS_RSS_LOG=log,
+            FAKE_PID_FILE=os.path.join(self.tmp, "pid"), FAKE_MODE="ok",
+            CENSUS_SAMPLE_S="0.05", CENSUS_BEAT_S="0.2"))
+        self.assertEqual(proc.returncode, 10)
+        with open(log) as handle:
+            records = [json.loads(line) for line in handle]
+        start = [r for r in records if r["event"] == "start"][0]
+        end = [r for r in records if r["event"] == "end"][0]
+        self.assertEqual((start["argv"], start["argc"]), (argv, len(argv)))
+        # The fake CBMC is a Python process with a 64 MiB buffer: its VmPeak is above that.
+        self.assertGreater(end["vmpeak_kib"], 64 * 1024)
+
+    def test_workflow_crash_diag_job(self):
+        wf = self.workflow()
+        job = wf["jobs"]["crash-diag"]
+        self.assertEqual(job["needs"], "gate")
+        self.assertEqual(job["if"], "needs.gate.result == 'success' && "
+                                    "needs.gate.outputs.crash_diag == 'true'")
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["env"], {"CENSUS_BEAT_S": "2"})
+        steps = {st["name"]: st for st in job["steps"]}
+        prep = steps["Prepare the invocation"]["run"]
+        self.assertIn('--crash-diag', prep)
+        self.assertIn('--request ctl/ch8-ub-census/RUN-REQUEST.json', prep)
+        self.assertIn('install -m 0755 ctl/ch8-ub-census/cbmc_wrap.py', prep)
+        run = steps["Run Kani through run-kani.sh (target and anchor, regular output)"]["run"]
+        self.assertIn('bash ctl/ch8-ub-census/run-invocation.sh head "$out"', run)
+        for needle in ("ulimit -a", "overcommit_memory", "swapon --show", "CommitLimit"):
+            self.assertIn(needle, run)
+        replay = steps["Replay the target's CBMC on its goto binary (plain text output)"]
+        self.assertEqual(replay["if"], "always()")
+        for needle in ("replay-argv", "census.py memguard", "census.py stamp",
+                       'timeout -s KILL', "cbmc.exit", "--version"):
+            self.assertIn(needle, replay["run"])
+        self.assertEqual(steps["Upload results"]["with"]["name"],
+                         "ch8-crash-diag-${{ needs.gate.outputs.crash_diag_config }}-d1")
+        self.assertFalse(steps["Upload results"]["with"]["name"].startswith("ub-census-"))
+        self.assertEqual(steps["Upload the goto binary"]["with"]["name"], "ch8-crash-diag-goto")
+        for name, st in steps.items():
+            if "run" in st:
+                subprocess.run(["bash", "-n"], input=st["run"], text=True, check=True)
+        # The gate's outputs reach the job.
+        self.assertEqual(wf["jobs"]["gate"]["outputs"]["crash_diag"],
+                         "${{ steps.gate.outputs.crash_diag }}")
+
 def layout_jobs_of(configs, rows, job_id):
     return [j for j in census.layout_jobs(configs, rows) if j["id"] == job_id][0]["harnesses"]
 
 
 for _cls in list(globals().values()):
     if (isinstance(_cls, type) and issubclass(_cls, unittest.TestCase)
-            and _cls is not Main4Tests):
+            and _cls not in (Main4Tests, Crash6Tests)):
         n8_fixture(_cls)
 del _cls
 
